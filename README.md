@@ -5,11 +5,11 @@ Use it as a modern Explorer alternative with CLI opening, tabs, dual-pane, previ
 
 ## Features
 
-**Core:** Home page (quick access / drives / bookmarks / recent), navigate, breadcrumbs, history, multi-select, copy/cut/paste, rename, delete (Recycle Bin), new folder/file, drag-and-drop move/copy, keyboard shortcuts, list/details/icons views, SVG file icons, sidebar (Home + drives + known folders).
+**Core:** Home page (quick access / drives / bookmarks / recent), navigate, address bar (Ctrl+L / Alt+D), history, multi-select, copy/cut/paste, rename, delete (Recycle Bin), new folder/file, drag-and-drop move/copy, keyboard shortcuts, list/details/icons views, SVG file icons, sidebar (Home + drives + known folders).
 
-**Plus:** tabs, dual-pane (F3), text + image preview (F4 / Space), PowerToys Peek (Ctrl+Space), show-hidden toggle, Explorer-like properties, editable context menu + Open with apps, bookmarks (rename/reorder), color tags (Settings CRUD), columns layout, command palette (Ctrl+K), full session restore, recursive name search, Open in Terminal (involvex-term), Who’s locking… (File Locksmith), `x-xp <path>` CLI (`bun link`), single-instance focus.
+**Plus:** tabs, dual-pane (F3), text + image preview (F4 / Space), PowerToys Peek (Ctrl+Space), show-hidden toggle, Explorer-like properties, editable context menu + Open with apps, bookmarks (rename/reorder), color tags (Settings CRUD), columns layout, command palette (Ctrl+K), full session restore, recursive name search, in-folder filter (Ctrl+Shift+F), Open in Terminal (involvex-term), Who’s locking… (File Locksmith), `x-xp <path>` CLI (`bun link`), single-instance focus.
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes. Current version: **0.2.0**.
+See [CHANGELOG.md](CHANGELOG.md) for release notes. Current version: **0.2.2**.
 
 **Install / defaults (Windows):** MSI can register x-xp as the classic Directory/Folder/Drive open handler, create a System Restore point (`Before x-xp default explorer`), and backup prior registry values under `HKLM\Software\Involvex\x-xp\Backup`. In-app **Settings** can set/restore user-level handlers.
 

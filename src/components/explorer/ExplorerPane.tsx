@@ -28,6 +28,7 @@ import type {
 	TagMap,
 	ViewMode,
 } from '../../types/fs'
+import {AddressBar} from './AddressBar'
 import {ColumnsView} from './ColumnsView'
 import {ContextMenu, type ContextMenuState} from './ContextMenu'
 import {DND_MIME, FileList} from './FileList'
@@ -154,6 +155,8 @@ export function ExplorerPane({
 	const [renaming, setRenaming] = useState<string | null>(null)
 	const [renameValue, setRenameValue] = useState('')
 	const [quickFilter, setQuickFilter] = useState('')
+	const [quickFilterOpen, setQuickFilterOpen] = useState(false)
+	const quickFilterRef = useRef<HTMLInputElement>(null)
 	const [searchEntries, setSearchEntries] = useState<FileEntry[] | null>(null)
 	const [truncated, setTruncated] = useState(false)
 	const [searching, setSearching] = useState(false)
@@ -261,9 +264,16 @@ export function ExplorerPane({
 	}, [path, autoRefreshFolders, atVirtual, softLoad])
 
 	useEffect(() => {
-		if (!active || !focusAddressNonce) return
-		// Address bar is now in App; focusing handled there if needed
-	}, [focusAddressNonce, active])
+		if (!quickFilterOpen) return
+		quickFilterRef.current?.focus()
+		quickFilterRef.current?.select()
+	}, [quickFilterOpen])
+
+	useEffect(() => {
+		if (!atVirtual) return
+		setQuickFilter('')
+		setQuickFilterOpen(false)
+	}, [atVirtual])
 
 	const searchActive = !atVirtual && !!searchQuery.trim()
 
@@ -767,7 +777,13 @@ export function ExplorerPane({
 				!atVirtual
 			) {
 				e.preventDefault()
-				setQuickFilter(v => (v ? '' : ''))
+				setQuickFilterOpen(open => {
+					if (open) {
+						setQuickFilter('')
+						return false
+					}
+					return true
+				})
 				return
 			}
 			if (e.ctrlKey && e.key.toLowerCase() === 'a' && !atVirtual) {
@@ -930,25 +946,35 @@ export function ExplorerPane({
 			onDragOver={onDragOverPane}
 			onDrop={onDropOnPane}
 		>
-			{quickFilter && (
+			<AddressBar
+				locale={locale}
+				path={path}
+				onNavigate={onPathChange}
+				focusNonce={active ? focusAddressNonce : 0}
+			/>
+			{quickFilterOpen && !atVirtual && (
 				<div className="flex items-center gap-2 border-b border-[var(--xp-border)] px-3 py-1">
 					<input
+						ref={quickFilterRef}
 						className="flex-1 rounded border border-[var(--xp-border)] bg-[var(--xp-bg)] px-2 py-1 text-xs outline-none"
 						value={quickFilter}
 						onChange={e => setQuickFilter(e.target.value)}
-						placeholder="Filter..."
-						autoFocus
+						placeholder={t('quickFilter', locale)}
 						onKeyDown={e => {
 							if (e.key === 'Escape') {
 								e.preventDefault()
 								setQuickFilter('')
+								setQuickFilterOpen(false)
 							}
 						}}
 					/>
 					<button
 						type="button"
 						className="text-xs opacity-60 hover:opacity-100"
-						onClick={() => setQuickFilter('')}
+						onClick={() => {
+							setQuickFilter('')
+							setQuickFilterOpen(false)
+						}}
 					>
 						×
 					</button>
