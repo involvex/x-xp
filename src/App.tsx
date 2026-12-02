@@ -573,7 +573,7 @@ export default function App() {
 				try {
 					const seen = await loadLastSeenVersion()
 					if (seen !== APP_VERSION) {
-						showToast(t('whatsNew020', loc))
+						showToast(t('whatsNew022', loc))
 						void saveLastSeenVersion(APP_VERSION)
 					}
 				} catch {

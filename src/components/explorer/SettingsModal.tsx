@@ -219,7 +219,7 @@ export function SettingsModal({
 										{L('versionLabel')} {APP_VERSION}
 									</span>
 								</p>
-								<p className="mt-1 text-xs opacity-50">{L('whatsNew020')}</p>
+								<p className="mt-1 text-xs opacity-50">{L('whatsNew022')}</p>
 							</section>
 
 							<label className="mb-4 block text-sm">

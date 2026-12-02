@@ -6,10 +6,14 @@ This document provides instructions for AI agents working on the x-xp codebase. 
 
 **x-xp** is a Windows-first file explorer built with **Tauri 2** + **React**. It serves as a modern alternative to Windows Explorer with features like tabs, dual-pane view, preview, search, bookmarks, color tags, and optional default folder handler registration.
 
-- **Version:** 0.2.0
+- **Version:** 0.2.2
 - **License:** Private / Involvex
 - **Platform:** Windows-first (designed primarily for Windows, though Tauri is cross-platform)
 - **Type:** Desktop application (Tauri)
+
+## Current work
+
+See [ROADMAP.md](./ROADMAP.md). Active item: path chrome shipped in 0.2.2; next is OS clipboard / drag-drop with Explorer.
 
 ## Useful Commands
 
@@ -166,7 +170,8 @@ x-xp/
 
 - Version is tracked in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`. When bumping version, update all three locations.
 - Update `CHANGELOG.md` with release notes following the existing format.
-- Current version: **0.2.0**
+- Current version: **0.2.2**
+- Keep versions in sync across `package.json`, `src/lib/version.ts`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
 
 ### Security & System Changes
 

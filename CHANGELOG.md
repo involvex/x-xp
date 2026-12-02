@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2 — 2026-12-02
+
+### Added
+
+- **Address bar** — breadcrumbs and editable path (Ctrl+L / Alt+D); shown per pane in dual-pane
+- **In-folder quick filter** — Ctrl+Shift+F opens a filter for the current listing
+
+### Fixed
+
+- Ctrl+Shift+F previously never opened the filter UI
+- Ctrl+L / Alt+D bumped a focus nonce with no address bar mounted
+
 ## 0.2.0 — 2026-10-27
 
 ### Added
