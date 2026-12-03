@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {getCurrentWebview} from '@tauri-apps/api/webview'
 import {api, pathBasename, pathJoin} from '../../lib/api'
 import {
 	isZipPath,
@@ -541,11 +542,33 @@ export function ExplorerPane({
 		}
 	}
 
+	const setClip = (mode: 'copy' | 'cut', paths: string[]) => {
+		if (paths.length === 0) return
+		onClipboard({mode, paths})
+		void api.clipboardSetFiles(paths, mode).catch(() => undefined)
+	}
+
 	const doPaste = async () => {
-		if (atVirtual || !clipboard || clipboard.paths.length === 0) return
+		if (atVirtual) return
+		let sources: string[] = []
+		let mode: 'copy' | 'cut' = 'copy'
+		let fromOs = false
+		try {
+			const os = await api.clipboardGetFiles()
+			if (os.paths.length > 0) {
+				sources = os.paths
+				mode = os.mode === 'cut' ? 'cut' : 'copy'
+				fromOs = true
+			}
+		} catch {
+			/* fall through to in-app clipboard */
+		}
+		if (sources.length === 0) {
+			if (!clipboard || clipboard.paths.length === 0) return
+			sources = [...clipboard.paths]
+			mode = clipboard.mode
+		}
 		const jobId = newTransferJobId()
-		const sources = [...clipboard.paths]
-		const mode = clipboard.mode
 		try {
 			if (mode === 'copy') {
 				const created = await api.copyEntries(sources, path, jobId)
@@ -562,6 +585,9 @@ export function ExplorerPane({
 					pairs: pairTransfer(sources, results),
 				})
 				onClipboard(null)
+				if (fromOs) {
+					void api.clipboardClear().catch(() => undefined)
+				}
 			}
 			await load(path)
 		} catch (e) {
@@ -746,6 +772,48 @@ export function ExplorerPane({
 		void transferTo(sources, path, e.ctrlKey || e.altKey)
 	}
 
+	/** Explorer / Desktop file drops via Tauri webview (CF_HDROP → paths). */
+	useEffect(() => {
+		if (!active || atVirtual) return
+		let cancelled = false
+		let unlisten: (() => void) | undefined
+		void getCurrentWebview()
+			.onDragDropEvent(event => {
+				if (cancelled || event.payload.type !== 'drop') return
+				const dropped = event.payload.paths
+				if (!dropped.length) return
+				const pos = event.payload.position
+				let dest = path
+				if (pos) {
+					const el = document.elementFromPoint(pos.x, pos.y)
+					const hit = el?.closest('[data-path]') as HTMLElement | null
+					if (hit?.dataset.path && hit.dataset.isdir === '1') {
+						dest = hit.dataset.path
+					}
+				}
+				void (async () => {
+					let copy = true
+					try {
+						const mods = await api.keyboardModifiers()
+						if (mods.shift) copy = false
+						else if (mods.ctrl) copy = true
+					} catch {
+						/* default copy */
+					}
+					await transferTo(dropped, dest, copy)
+				})()
+			})
+			.then(fn => {
+				if (cancelled) fn()
+				else unlisten = fn
+			})
+			.catch(() => undefined)
+		return () => {
+			cancelled = true
+			unlisten?.()
+		}
+	}, [active, atVirtual, path])
+
 	useEffect(() => {
 		if (!active) return
 		const onKey = (e: KeyboardEvent) => {
@@ -806,11 +874,11 @@ export function ExplorerPane({
 			}
 			if (e.ctrlKey && e.key.toLowerCase() === 'c' && !atVirtual) {
 				e.preventDefault()
-				onClipboard({mode: 'copy', paths: [...selected]})
+				setClip('copy', [...selected])
 			}
 			if (e.ctrlKey && e.key.toLowerCase() === 'x' && !atVirtual) {
 				e.preventDefault()
-				onClipboard({mode: 'cut', paths: [...selected]})
+				setClip('cut', [...selected])
 			}
 			if (e.ctrlKey && e.key.toLowerCase() === 'v' && !atVirtual) {
 				e.preventDefault()
@@ -1120,7 +1188,7 @@ export function ExplorerPane({
 			<ContextMenu
 				locale={locale}
 				menu={menu}
-				canPaste={!!clipboard && clipboard.paths.length > 0 && !atVirtual}
+				canPaste={!atVirtual}
 				dualPane={dualPane}
 				hasSelection={selected.size > 0 || (!!menu?.path && !atVirtual)}
 				isArchive={isZipPath(menu?.path ?? null)}
@@ -1223,10 +1291,10 @@ export function ExplorerPane({
 							}
 							break
 						case 'copy':
-							onClipboard({mode: 'copy', paths: [...selected]})
+							setClip('copy', [...selected])
 							break
 						case 'cut':
-							onClipboard({mode: 'cut', paths: [...selected]})
+							setClip('cut', [...selected])
 							break
 						case 'paste':
 							void doPaste()

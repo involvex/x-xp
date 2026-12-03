@@ -91,6 +91,13 @@ export const api = {
 		invoke<void>('open_peek', {path, exe: exe ?? null}),
 	openTerminal: (path: string, exe?: string | null) =>
 		invoke<void>('open_terminal', {path, exe: exe ?? null}),
+	clipboardSetFiles: (paths: string[], mode: 'copy' | 'cut') =>
+		invoke<void>('clipboard_set_files', {paths, mode}),
+	clipboardGetFiles: () =>
+		invoke<{paths: string[]; mode: string}>('clipboard_get_files'),
+	clipboardClear: () => invoke<void>('clipboard_clear'),
+	keyboardModifiers: () =>
+		invoke<{ctrl: boolean; shift: boolean}>('keyboard_modifiers'),
 }
 
 export type LocksmithProcess = {

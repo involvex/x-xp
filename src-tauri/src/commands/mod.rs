@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod clipboard;
 pub mod desktop;
 pub mod fs;
 pub mod path;
