@@ -7,6 +7,7 @@ import type {
 	RegistryBackupStatus,
 	SearchResult,
 } from '../types/fs'
+import type {SearchTypeFilter} from './search'
 
 export const api = {
 	readDir: (path: string) => invoke<FileEntry[]>('read_dir', {path}),
@@ -67,12 +68,14 @@ export const api = {
 		query: string,
 		maxResults?: number,
 		jobId?: string,
+		typeFilter?: SearchTypeFilter,
 	) =>
 		invoke<SearchResult>('search_by_name', {
 			root,
 			query,
 			maxResults,
 			jobId: jobId ?? null,
+			typeFilter: typeFilter ?? 'all',
 		}),
 	cancelSearch: (jobId: string) => invoke<void>('cancel_search', {jobId}),
 	getRegistryStatus: () => invoke<RegistryBackupStatus>('get_registry_status'),

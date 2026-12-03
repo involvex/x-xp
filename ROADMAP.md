@@ -6,7 +6,6 @@ _(empty — pick from Later)_
 
 ## Later
 
-- Filename search with globs, type chips, and streaming past 200 hits
 - This PC: volume label and free/total space
 - Dual-pane back/forward that follows the focused pane
 - Recycle Bin empty-all
@@ -26,3 +25,4 @@ _(empty — pick from Later)_
 - [x] Native drag-out to Explorer (`tauri-plugin-drag`)
 - [x] List virtualization for large folders
 - [x] Automated release CI (tag `v*` → GitHub Release with MSI/NSIS)
+- [x] Filename search with globs, type chips, and streaming past 200 hits
