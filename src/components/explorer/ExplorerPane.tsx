@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {getCurrentWebview} from '@tauri-apps/api/webview'
 import {api, pathBasename, pathJoin} from '../../lib/api'
+import {startNativeFileDrag} from '../../lib/nativeDrag'
 import {
 	isZipPath,
 	type BuiltinMenuAction,
@@ -731,8 +732,11 @@ export function ExplorerPane({
 
 	const onDragStart = (entry: FileEntry, e: React.DragEvent) => {
 		const paths = selected.has(entry.path) ? [...selected] : [entry.path]
-		e.dataTransfer.setData(DND_MIME, JSON.stringify(paths))
-		e.dataTransfer.effectAllowed = 'copyMove'
+		// Replace WebView HTML5 drag with OLE so Explorer/Desktop accept drops.
+		// In-window drops land via onDragDropEvent (same path as Explorer → x-xp).
+		e.preventDefault()
+		const mode = e.ctrlKey || e.altKey ? 'copy' : 'move'
+		void startNativeFileDrag(paths, mode).catch(() => undefined)
 	}
 
 	const onDragOverEntry = (entry: FileEntry, e: React.DragEvent) => {
@@ -777,20 +781,34 @@ export function ExplorerPane({
 		if (!active || atVirtual) return
 		let cancelled = false
 		let unlisten: (() => void) | undefined
+		const destAt = (pos?: {x: number; y: number} | null) => {
+			let dest = path
+			if (pos) {
+				const el = document.elementFromPoint(pos.x, pos.y)
+				const hit = el?.closest('[data-path]') as HTMLElement | null
+				if (hit?.dataset.path && hit.dataset.isdir === '1') {
+					dest = hit.dataset.path
+				}
+			}
+			return dest
+		}
 		void getCurrentWebview()
 			.onDragDropEvent(event => {
-				if (cancelled || event.payload.type !== 'drop') return
-				const dropped = event.payload.paths
-				if (!dropped.length) return
-				const pos = event.payload.position
-				let dest = path
-				if (pos) {
-					const el = document.elementFromPoint(pos.x, pos.y)
-					const hit = el?.closest('[data-path]') as HTMLElement | null
-					if (hit?.dataset.path && hit.dataset.isdir === '1') {
-						dest = hit.dataset.path
-					}
+				if (cancelled) return
+				const kind = event.payload.type
+				if (kind === 'leave') {
+					setDropTarget(null)
+					return
 				}
+				if (kind === 'enter' || kind === 'over') {
+					setDropTarget(destAt(event.payload.position))
+					return
+				}
+				if (kind !== 'drop') return
+				const dropped = event.payload.paths
+				setDropTarget(null)
+				if (!dropped.length) return
+				const dest = destAt(event.payload.position)
 				void (async () => {
 					let copy = true
 					try {

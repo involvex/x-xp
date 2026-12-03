@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
 
 use super::fs::FileEntry;
 
@@ -172,4 +173,24 @@ pub fn parse_startup_path_with_cwd(args: &[String], cwd: Option<&str>) -> Option
 				None
 			}
 		})
+}
+
+/// Absolute path to a small PNG used as the native drag preview icon.
+#[tauri::command]
+pub async fn drag_icon_path(app: AppHandle) -> Result<String, String> {
+	if let Ok(dir) = app.path().resource_dir() {
+		for candidate in [
+			dir.join("icons").join("32x32.png"),
+			dir.join("32x32.png"),
+		] {
+			if candidate.is_file() {
+				return Ok(candidate.to_string_lossy().into_owned());
+			}
+		}
+	}
+	let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("icons/32x32.png");
+	if dev.is_file() {
+		return Ok(dev.to_string_lossy().into_owned());
+	}
+	Err("Drag preview icon not found".into())
 }

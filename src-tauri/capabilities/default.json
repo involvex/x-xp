@@ -17,6 +17,7 @@
 		"opener:default",
 		"store:default",
 		"window-state:default",
-		"global-shortcut:default"
+		"global-shortcut:default",
+		"drag:default"
 	]
 }
