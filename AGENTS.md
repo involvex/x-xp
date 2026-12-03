@@ -13,7 +13,7 @@ This document provides instructions for AI agents working on the x-xp codebase. 
 
 ## Current work
 
-See [ROADMAP.md](./ROADMAP.md). Active item: none (list virtualization + tag-push release CI shipped); next candidates under Later (search streaming, Store packaging).
+See [ROADMAP.md](./ROADMAP.md). Active item: none (filename search globs/chips/streaming shipped); next candidates under Later (This PC volume info, Store packaging).
 
 ## Useful Commands
 

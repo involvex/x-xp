@@ -1,8 +1,28 @@
 import {formatSize} from '../../lib/api'
 import {t, type Locale} from '../../lib/i18n'
 import {displayName} from '../../lib/names'
+import {SEARCH_TYPE_FILTERS, type SearchTypeFilter} from '../../lib/search'
 import type {FileEntry} from '../../types/fs'
 import {FileIcon} from './FileIcon'
+
+const FILTER_LABEL: Record<
+	SearchTypeFilter,
+	| 'searchFilterAll'
+	| 'searchFilterFolders'
+	| 'searchFilterFiles'
+	| 'searchFilterImages'
+	| 'searchFilterDocuments'
+	| 'searchFilterArchives'
+	| 'searchFilterCode'
+> = {
+	all: 'searchFilterAll',
+	folders: 'searchFilterFolders',
+	files: 'searchFilterFiles',
+	images: 'searchFilterImages',
+	documents: 'searchFilterDocuments',
+	archives: 'searchFilterArchives',
+	code: 'searchFilterCode',
+}
 
 interface SearchResultsPanelProps {
 	locale: Locale
@@ -14,6 +34,8 @@ interface SearchResultsPanelProps {
 	searching: boolean
 	truncated: boolean
 	cancelled: boolean
+	typeFilter: SearchTypeFilter
+	onTypeFilterChange: (filter: SearchTypeFilter) => void
 	onSelect: (entry: FileEntry, e: React.MouseEvent) => void
 	onOpen: (entry: FileEntry) => void
 	onOpenContaining: (entry: FileEntry) => void
@@ -42,6 +64,8 @@ export function SearchResultsPanel({
 	searching,
 	truncated,
 	cancelled,
+	typeFilter,
+	onTypeFilterChange,
 	onSelect,
 	onOpen,
 	onOpenContaining,
@@ -87,6 +111,27 @@ export function SearchResultsPanel({
 						{L('clearSearch')}
 					</button>
 				)}
+			</div>
+
+			<div className="flex flex-wrap gap-1 border-b border-[var(--xp-border)] px-3 py-1.5">
+				{SEARCH_TYPE_FILTERS.map(filter => {
+					const active = typeFilter === filter
+					return (
+						<button
+							key={filter}
+							type="button"
+							className={`rounded px-2 py-0.5 text-xs ${
+								active
+									? 'bg-[var(--xp-select)] font-medium'
+									: 'opacity-70 hover:bg-[var(--xp-hover)] hover:opacity-100'
+							}`}
+							aria-pressed={active}
+							onClick={() => onTypeFilterChange(filter)}
+						>
+							{L(FILTER_LABEL[filter])}
+						</button>
+					)
+				})}
 			</div>
 
 			{searching && entries.length === 0 ? (

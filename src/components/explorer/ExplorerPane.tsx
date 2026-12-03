@@ -1,7 +1,6 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {getCurrentWebview} from '@tauri-apps/api/webview'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {api, pathBasename, pathJoin} from '../../lib/api'
-import {startNativeFileDrag} from '../../lib/nativeDrag'
 import {
 	isZipPath,
 	type BuiltinMenuAction,
@@ -14,7 +13,9 @@ import {
 	watchDir,
 } from '../../lib/fsWatch'
 import {t, type Locale} from '../../lib/i18n'
+import {startNativeFileDrag} from '../../lib/nativeDrag'
 import {isHomePath, isRecyclePath, isVirtualPath} from '../../lib/paths'
+import {listenSearchHits, type SearchTypeFilter} from '../../lib/search'
 import {sortEntries} from '../../lib/sort'
 import type {ToolPaths} from '../../lib/store'
 import {newTransferJobId} from '../../lib/transfer'
@@ -165,6 +166,8 @@ export function ExplorerPane({
 	const [truncated, setTruncated] = useState(false)
 	const [searching, setSearching] = useState(false)
 	const [searchCancelled, setSearchCancelled] = useState(false)
+	const [searchTypeFilter, setSearchTypeFilter] =
+		useState<SearchTypeFilter>('all')
 	const [loading, setLoading] = useState(false)
 	const [loadError, setLoadError] = useState<string | null>(null)
 	const [dropTarget, setDropTarget] = useState<string | null>(null)
@@ -304,6 +307,23 @@ export function ExplorerPane({
 	const searchActive = !atVirtual && !!searchQuery.trim()
 
 	useEffect(() => {
+		if (!searchActive) return
+		let unlisten: (() => void) | undefined
+		let cancelled = false
+		void listenSearchHits(batch => {
+			if (searchJobRef.current !== batch.jobId) return
+			setSearchEntries(prev => [...(prev ?? []), ...batch.entries])
+		}).then(fn => {
+			if (cancelled) fn()
+			else unlisten = fn
+		})
+		return () => {
+			cancelled = true
+			unlisten?.()
+		}
+	}, [searchActive])
+
+	useEffect(() => {
 		if (!searchActive) {
 			if (searchJobRef.current) {
 				void api.cancelSearch(searchJobRef.current).catch(() => undefined)
@@ -317,6 +337,7 @@ export function ExplorerPane({
 		}
 		const q = searchQuery.trim()
 		const root = path
+		const filter = searchTypeFilter
 		const handle = window.setTimeout(() => {
 			const jobId = crypto.randomUUID()
 			searchJobRef.current = jobId
@@ -325,19 +346,20 @@ export function ExplorerPane({
 			setSearchEntries([])
 			setTruncated(false)
 			void api
-				.searchByName(root, q, undefined, jobId)
+				.searchByName(root, q, undefined, jobId, filter)
 				.then(res => {
 					if (searchJobRef.current !== jobId) return
+					// Clear job before applying final list so late hit events cannot append duplicates.
+					searchJobRef.current = null
 					setSearchEntries(res.entries)
 					setTruncated(res.truncated)
 					setSearchCancelled(!!res.cancelled)
 					setSearching(false)
-					if (searchJobRef.current === jobId) searchJobRef.current = null
 				})
 				.catch(e => {
 					if (searchJobRef.current !== jobId) return
-					setSearching(false)
 					searchJobRef.current = null
+					setSearching(false)
 					onToast(String(e))
 				})
 		}, 250)
@@ -348,7 +370,7 @@ export function ExplorerPane({
 				void api.cancelSearch(jobId).catch(() => undefined)
 			}
 		}
-	}, [searchQuery, path, onToast, searchActive])
+	}, [searchQuery, path, onToast, searchActive, searchTypeFilter])
 
 	useEffect(() => {
 		const pending = pendingSelectRef.current
@@ -458,14 +480,7 @@ export function ExplorerPane({
 		return () => {
 			cancelled = true
 		}
-	}, [
-		showFolderSizes,
-		path,
-		viewMode,
-		folderDirKey,
-		atVirtual,
-		searchActive,
-	])
+	}, [showFolderSizes, path, viewMode, folderDirKey, atVirtual, searchActive])
 
 	useEffect(() => {
 		if (!active || !showPreview) return
@@ -1177,6 +1192,8 @@ export function ExplorerPane({
 					searching={searching}
 					truncated={truncated}
 					cancelled={searchCancelled}
+					typeFilter={searchTypeFilter}
+					onTypeFilterChange={setSearchTypeFilter}
 					onSelect={onClick}
 					onOpen={entry => void openEntry(entry)}
 					onOpenContaining={entry => void openContaining(entry)}
