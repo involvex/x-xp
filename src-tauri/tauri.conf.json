@@ -50,7 +50,7 @@
 			"icons/icon.icns",
 			"icons/icon.ico"
 		],
-		"resources": ["scripts/install-backup.ps1"],
+		"resources": ["scripts/install-backup.ps1", "icons/32x32.png"],
 		"windows": {
 			"wix": {
 				"fragmentPaths": ["wix/context-menu.wxs", "wix/default-handler.wxs"],

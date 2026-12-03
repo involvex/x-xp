@@ -6,6 +6,7 @@
 
 - **OS clipboard** — Copy/Cut place files on the Windows clipboard (`CF_HDROP` + Preferred DropEffect) so Explorer can paste; Paste reads Explorer/Desktop file lists
 - **OS drop-in** — Drop files from Explorer or Desktop into a folder (Ctrl = copy, Shift = move; default copy)
+- **OS drag-out** — Drag files from x-xp onto Explorer / Desktop (`tauri-plugin-drag`)
 
 ### Fixed
 

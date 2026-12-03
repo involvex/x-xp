@@ -2,11 +2,10 @@
 
 ## Now
 
-- [ ] OS copy/cut/paste and drag-drop with Explorer / Desktop (MVP: clipboard CF_HDROP + drop-in; drag-out later)
+_(empty — pick from Later)_
 
 ## Later
 
-- Native drag-out to Explorer (OLE `DoDragDrop`)
 - Filename search with globs, type chips, and streaming past 200 hits
 - This PC: volume label and free/total space
 - Dual-pane back/forward that follows the focused pane
@@ -24,3 +23,5 @@
 
 - [x] Path chrome: mount address bar (Ctrl+L / Alt+D) and fix in-folder quick filter (Ctrl+Shift+F) — v0.2.2
 - [x] Safe Bun / Cargo dependency bump (PR #4)
+- [x] OS clipboard + Explorer drop-in (`CF_HDROP`) — PR #5
+- [x] Native drag-out to Explorer (`tauri-plugin-drag`)

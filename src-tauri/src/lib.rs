@@ -14,8 +14,8 @@ use commands::fs::{
 	open_in_new_window, open_path, open_with, read_dir, read_text_preview, rename_entry,
 };
 use commands::path::{
-	get_home, get_known_folders, get_startup_path, parent_path, parse_startup_path,
-	parse_startup_path_with_cwd, resolve_path, set_startup_path, StartupState,
+	drag_icon_path, get_home, get_known_folders, get_startup_path, parent_path,
+	parse_startup_path, parse_startup_path_with_cwd, resolve_path, set_startup_path, StartupState,
 };
 use commands::recycle::{
 	delete_recycle_item, list_recycle_bin, restore_by_original_paths, restore_recycle_item,
@@ -49,6 +49,7 @@ pub fn run() {
 				.build(),
 		)
 		.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+		.plugin(tauri_plugin_drag::init())
 		.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
 			let path = parse_startup_path_with_cwd(&argv, Some(cwd.as_str()));
 			show_main_window(app);
@@ -92,6 +93,7 @@ pub fn run() {
 			set_startup_path,
 			resolve_path,
 			parent_path,
+			drag_icon_path,
 			search_by_name,
 			get_registry_status,
 			backup_folder_handlers,
