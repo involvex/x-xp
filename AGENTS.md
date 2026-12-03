@@ -13,7 +13,7 @@ This document provides instructions for AI agents working on the x-xp codebase. 
 
 ## Current work
 
-See [ROADMAP.md](./ROADMAP.md). Active item: path chrome shipped in 0.2.2; next is OS clipboard / drag-drop with Explorer.
+See [ROADMAP.md](./ROADMAP.md). Active item: OS clipboard / Explorer drop-in (`CF_HDROP`).
 
 ## Useful Commands
 

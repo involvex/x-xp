@@ -2,11 +2,11 @@
 
 ## Now
 
-- [x] Path chrome: mount address bar (Ctrl+L / Alt+D) and fix in-folder quick filter (Ctrl+Shift+F) — v0.2.2
+- [ ] OS copy/cut/paste and drag-drop with Explorer / Desktop (MVP: clipboard CF_HDROP + drop-in; drag-out later)
 
 ## Later
 
-- OS copy/cut/paste and drag-drop with Explorer / Desktop
+- Native drag-out to Explorer (OLE `DoDragDrop`)
 - Filename search with globs, type chips, and streaming past 200 hits
 - This PC: volume label and free/total space
 - Dual-pane back/forward that follows the focused pane
@@ -19,3 +19,8 @@
 - Git status column
 - Fluent / Mica polish
 - Automated release CI
+
+## Done
+
+- [x] Path chrome: mount address bar (Ctrl+L / Alt+D) and fix in-folder quick filter (Ctrl+Shift+F) — v0.2.2
+- [x] Safe Bun / Cargo dependency bump (PR #4)

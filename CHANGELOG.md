@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **OS clipboard** — Copy/Cut place files on the Windows clipboard (`CF_HDROP` + Preferred DropEffect) so Explorer can paste; Paste reads Explorer/Desktop file lists
+- **OS drop-in** — Drop files from Explorer or Desktop into a folder (Ctrl = copy, Shift = move; default copy)
+
+### Fixed
+
+- Same-folder move no longer renames to `name (1)` when the only collision is the source itself
+
 ## 0.2.2 — 2026-12-02
 
 ### Added

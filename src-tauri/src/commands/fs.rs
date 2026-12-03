@@ -227,10 +227,23 @@ pub async fn delete_entries_permanent(paths: Vec<String>) -> Result<(), String> 
 	.map_err(|e| e.to_string())?
 }
 
-fn unique_dest(dest_dir: &Path, name: &str) -> PathBuf {
+fn paths_same(a: &Path, b: &Path) -> bool {
+	let na = a.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+	let nb = b.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+	na == nb
+}
+
+/// Pick a free destination name. When `source` is set (move), a collision that
+/// *is* the source itself is a same-folder no-op — return that path unchanged.
+fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
 	let mut candidate = dest_dir.join(name);
 	if !candidate.exists() {
 		return candidate;
+	}
+	if let Some(src) = source {
+		if paths_same(src, &candidate) {
+			return candidate;
+		}
 	}
 	let stem = Path::new(name)
 		.file_stem()
@@ -444,7 +457,7 @@ pub async fn copy_entries(
 				.ok_or_else(|| format!("Invalid source: {src}"))?
 				.to_string_lossy()
 				.into_owned();
-			let target = unique_dest(&dest, &name);
+			let target = unique_dest(&dest, &name, None);
 			let index = (i as u64) + 1;
 			copy_path_with_progress(
 				&app, &state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
@@ -522,7 +535,7 @@ pub async fn move_entries(
 				.ok_or_else(|| format!("Invalid source: {src}"))?
 				.to_string_lossy()
 				.into_owned();
-			let target = unique_dest(&dest, &name);
+			let target = unique_dest(&dest, &name, Some(&src_path));
 			let index = (i as u64) + 1;
 
 			emit_progress(
@@ -540,6 +553,12 @@ pub async fn move_entries(
 					message: None,
 				},
 			);
+
+			// Same-folder move: uniquify returned the source path — nothing to do.
+			if paths_same(&src_path, &target) {
+				results.push(entry_from_path(&src_path)?);
+				continue;
+			}
 
 			let renamed = fs::rename(&src_path, &target).is_ok();
 			if !renamed {

@@ -1,6 +1,9 @@
 mod commands;
 
 use commands::archive::{compress_entries, extract_archive};
+use commands::clipboard::{
+	clipboard_clear, clipboard_get_files, clipboard_set_files, keyboard_modifiers,
+};
 use commands::desktop::{
 	build_tray_menu, get_desktop_prefs, handle_tray_menu, set_close_to_tray, set_start_minimized,
 	show_main_window, sync_tray_recents, toggle_main_window_cmd, DesktopState,
@@ -104,6 +107,10 @@ pub fn run() {
 			unwatch_dir,
 			cancel_transfer,
 			cancel_search,
+			clipboard_set_files,
+			clipboard_get_files,
+			clipboard_clear,
+			keyboard_modifiers,
 			file_locksmith_query,
 			open_peek,
 			open_terminal,
