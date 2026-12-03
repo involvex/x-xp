@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.4 — 2026-12-03
+
 ### Added
 
 - **Filename search** — glob patterns (`*.png`, `report*`), type chips (All / Folders / Files / Images / Documents / Archives / Code), and streamed results past the old 200-hit cap (up to 2000)
