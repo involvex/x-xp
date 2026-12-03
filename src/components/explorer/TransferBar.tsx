@@ -1,6 +1,12 @@
+import {useEffect, useState} from 'react'
 import {formatSize} from '../../lib/api'
 import {t, type Locale} from '../../lib/i18n'
-import {transferPercent, type TransferProgress} from '../../lib/transfer'
+import {
+	cancelTransfer,
+	listenTransferProgress,
+	transferPercent,
+	type TransferProgress,
+} from '../../lib/transfer'
 
 interface TransferBarProps {
 	locale: Locale
@@ -9,7 +15,7 @@ interface TransferBarProps {
 	onDismiss: () => void
 }
 
-export function TransferBar({
+function TransferBarView({
 	locale,
 	progress,
 	onCancel,
@@ -77,5 +83,47 @@ export function TransferBar({
 				/>
 			</div>
 		</div>
+	)
+}
+
+/** Owns transfer-progress state so App does not re-render the explorer on each tick. */
+export function TransferBar({locale}: {locale: Locale}) {
+	const [progress, setProgress] = useState<TransferProgress | null>(null)
+
+	useEffect(() => {
+		let unlisten: (() => void) | undefined
+		let hideTimer = 0
+		void listenTransferProgress(next => {
+			window.clearTimeout(hideTimer)
+			setProgress(next)
+			if (
+				next.phase === 'done' ||
+				next.phase === 'cancelled' ||
+				next.phase === 'error'
+			) {
+				hideTimer = window.setTimeout(() => {
+					setProgress(prev => (prev?.jobId === next.jobId ? null : prev))
+				}, 1800)
+			}
+		}).then(fn => {
+			unlisten = fn
+		})
+		return () => {
+			window.clearTimeout(hideTimer)
+			unlisten?.()
+		}
+	}, [])
+
+	if (!progress) return null
+
+	return (
+		<TransferBarView
+			locale={locale}
+			progress={progress}
+			onCancel={() => {
+				void cancelTransfer(progress.jobId).catch(() => undefined)
+			}}
+			onDismiss={() => setProgress(null)}
+		/>
 	)
 }

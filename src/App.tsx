@@ -98,11 +98,6 @@ import {
 	type UiAppearance,
 } from './lib/store'
 import {
-	cancelTransfer,
-	listenTransferProgress,
-	type TransferProgress,
-} from './lib/transfer'
-import {
 	performRedo,
 	performUndo,
 	popUndo,
@@ -205,6 +200,12 @@ export default function App() {
 	const [searchQuery, setSearchQuery] = useState('')
 	const [clipboard, setClipboard] = useState<ClipboardState | null>(null)
 	const [previewEntry, setPreviewEntry] = useState<FileEntry | null>(null)
+	const previewEnabledRef = useRef(showPreview)
+	previewEnabledRef.current = showPreview
+	const onPreviewEntry = useCallback((entry: FileEntry | null) => {
+		if (!previewEnabledRef.current) return
+		setPreviewEntry(entry)
+	}, [])
 	const [settingsOpen, setSettingsOpen] = useState(false)
 	const [settingsTab, setSettingsTab] = useState<
 		'general' | 'desktop' | 'menu'
@@ -218,7 +219,6 @@ export default function App() {
 	} | null>(null)
 	const undoRef = useRef<UndoAction[]>([])
 	const redoRef = useRef<UndoAction[]>([])
-	const [transfer, setTransfer] = useState<TransferProgress | null>(null)
 	const showToast = useCallback((message: string) => {
 		setToast({message})
 	}, [])
@@ -613,30 +613,6 @@ export default function App() {
 			unlisten?.()
 		}
 	}, [showToast])
-
-	useEffect(() => {
-		let unlisten: (() => void) | undefined
-		let hideTimer = 0
-		void listenTransferProgress(progress => {
-			window.clearTimeout(hideTimer)
-			setTransfer(progress)
-			if (
-				progress.phase === 'done' ||
-				progress.phase === 'cancelled' ||
-				progress.phase === 'error'
-			) {
-				hideTimer = window.setTimeout(() => {
-					setTransfer(prev => (prev?.jobId === progress.jobId ? null : prev))
-				}, 1800)
-			}
-		}).then(fn => {
-			unlisten = fn
-		})
-		return () => {
-			window.clearTimeout(hideTimer)
-			unlisten?.()
-		}
-	}, [])
 
 	useEffect(() => {
 		if (!ready || tabs.length === 0 || !activeTabId) return
@@ -1362,7 +1338,8 @@ export default function App() {
 		onSortChange: setSort,
 		onClipboard: setClipboard,
 		onToast: showToast,
-		onPreviewEntry: setPreviewEntry,
+		showPreview,
+		onPreviewEntry,
 		onAddBookmark: (p: string, label: string) => void addBookmarkAt(p, label),
 		onOpenNewTab: (p: string) => {
 			const tab = newTab(p)
@@ -1622,16 +1599,7 @@ export default function App() {
 				onClose={() => setPaletteOpen(false)}
 				actions={paletteActions}
 			/>
-			{transfer && (
-				<TransferBar
-					locale={locale}
-					progress={transfer}
-					onCancel={() => {
-						void cancelTransfer(transfer.jobId).catch(() => undefined)
-					}}
-					onDismiss={() => setTransfer(null)}
-				/>
-			)}
+			<TransferBar locale={locale} />
 			<Toast
 				message={toast?.message ?? null}
 				actionLabel={toast?.actionLabel}

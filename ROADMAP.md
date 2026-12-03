@@ -12,12 +12,11 @@ _(empty — pick from Later)_
 - Recycle Bin empty-all
 - Copy/move overwrite vs skip vs rename (instead of silent `(1)`)
 - Shell icons / thumbnails
-- List virtualization for large folders
 - Remap tags on rename/move
 - 7z/rar (beyond zip)
 - Git status column
 - Fluent / Mica polish
-- Automated release CI
+- Microsoft Store: Partner Center product type **EXE or MSI app**; signed silent offline installer URL; Store build without default-handler WiX fragment
 
 ## Done
 
@@ -25,3 +24,5 @@ _(empty — pick from Later)_
 - [x] Safe Bun / Cargo dependency bump (PR #4)
 - [x] OS clipboard + Explorer drop-in (`CF_HDROP`) — PR #5
 - [x] Native drag-out to Explorer (`tauri-plugin-drag`)
+- [x] List virtualization for large folders
+- [x] Automated release CI (tag `v*` → GitHub Release with MSI/NSIS)

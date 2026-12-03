@@ -35,7 +35,7 @@ fn system_time_to_millis(time: SystemTime) -> Option<i64> {
 		.map(|d| d.as_millis() as i64)
 }
 
-fn is_hidden(path: &Path, name: &str) -> bool {
+fn is_hidden(name: &str, metadata: &fs::Metadata) -> bool {
 	if name.starts_with('.') {
 		return true;
 	}
@@ -43,15 +43,13 @@ fn is_hidden(path: &Path, name: &str) -> bool {
 	{
 		use std::os::windows::fs::MetadataExt;
 		const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-		if let Ok(meta) = fs::metadata(path) {
-			return meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
-		}
+		return metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
 	}
 	#[cfg(not(windows))]
 	{
-		let _ = path;
+		let _ = metadata;
+		false
 	}
-	false
 }
 
 fn entry_from_path(path: &Path) -> Result<FileEntry, String> {
@@ -66,7 +64,7 @@ fn entry_from_path(path: &Path) -> Result<FileEntry, String> {
 		.unwrap_or_default();
 	let modified = metadata.modified().ok().and_then(system_time_to_millis);
 	let readonly = metadata.permissions().readonly();
-	let hidden = is_hidden(path, &name);
+	let hidden = is_hidden(&name, &metadata);
 	Ok(FileEntry {
 		name,
 		path: path.to_string_lossy().into_owned(),
@@ -83,8 +81,7 @@ fn entry_from_path(path: &Path) -> Result<FileEntry, String> {
 	})
 }
 
-#[tauri::command]
-pub async fn read_dir(path: String) -> Result<Vec<FileEntry>, String> {
+fn read_dir_sync(path: String) -> Result<Vec<FileEntry>, String> {
 	let target_path = if path.is_empty() {
 		dirs::home_dir().ok_or_else(|| "Home directory not found".to_string())?
 	} else {
@@ -117,14 +114,26 @@ pub async fn read_dir(path: String) -> Result<Vec<FileEntry>, String> {
 }
 
 #[tauri::command]
+pub async fn read_dir(path: String) -> Result<Vec<FileEntry>, String> {
+	tauri::async_runtime::spawn_blocking(move || read_dir_sync(path))
+		.await
+		.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn get_drives() -> Result<Vec<FileEntry>, String> {
-	#[cfg(windows)]
-	{
-		let mut drives = Vec::new();
-		for letter in b'A'..=b'Z' {
-			let root = format!("{}:\\", letter as char);
-			let path = PathBuf::from(&root);
-			if path.exists() {
+	tauri::async_runtime::spawn_blocking(|| {
+		#[cfg(windows)]
+		{
+			use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+			let mask = unsafe { GetLogicalDrives() };
+			let mut drives = Vec::new();
+			for i in 0..26u32 {
+				if mask & (1 << i) == 0 {
+					continue;
+				}
+				let letter = (b'A' + i as u8) as char;
+				let root = format!("{letter}:\\");
 				drives.push(FileEntry {
 					name: root.clone(),
 					path: root,
@@ -136,22 +145,24 @@ pub async fn get_drives() -> Result<Vec<FileEntry>, String> {
 					hidden: false,
 				});
 			}
+			return Ok(drives);
 		}
-		return Ok(drives);
-	}
-	#[cfg(not(windows))]
-	{
-		Ok(vec![FileEntry {
-			name: "/".into(),
-			path: "/".into(),
-			is_dir: true,
-			size: 0,
-			extension: String::new(),
-			modified: None,
-			readonly: false,
-			hidden: false,
-		}])
-	}
+		#[cfg(not(windows))]
+		{
+			Ok(vec![FileEntry {
+				name: "/".into(),
+				path: "/".into(),
+				is_dir: true,
+				size: 0,
+				extension: String::new(),
+				modified: None,
+				readonly: false,
+				hidden: false,
+			}])
+		}
+	})
+	.await
+	.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -430,20 +441,18 @@ fn copy_path_with_progress(
 	check_cancelled(cancelled)
 }
 
-#[tauri::command]
-pub async fn copy_entries(
-	app: AppHandle,
+fn copy_entries_sync(
+	app: &AppHandle,
+	state: &TransferState,
 	sources: Vec<String>,
 	dest_dir: String,
-	job_id: Option<String>,
-	state: State<'_, TransferState>,
+	job_id: String,
+	cancelled: Arc<AtomicBool>,
 ) -> Result<Vec<FileEntry>, String> {
 	let dest = PathBuf::from(&dest_dir);
 	if !dest.is_dir() {
 		return Err("Destination is not a directory".into());
 	}
-	let job_id = transfer_job_id(job_id);
-	let cancelled = state.register(&job_id);
 	let total = sources.len() as u64;
 	let mode = "copy";
 
@@ -460,13 +469,13 @@ pub async fn copy_entries(
 			let target = unique_dest(&dest, &name, None);
 			let index = (i as u64) + 1;
 			copy_path_with_progress(
-				&app, &state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
+				app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
 			)?;
 			results.push(entry_from_path(&target)?);
 		}
 		emit_progress(
-			&app,
-			&state,
+			app,
+			state,
 			TransferProgress {
 				job_id: job_id.clone(),
 				mode: mode.into(),
@@ -489,8 +498,149 @@ pub async fn copy_entries(
 			"error"
 		};
 		emit_progress(
-			&app,
-			&state,
+			app,
+			state,
+			TransferProgress {
+				job_id: job_id.clone(),
+				mode: mode.into(),
+				index: 0,
+				total,
+				name: String::new(),
+				bytes_done: 0,
+				bytes_total: 0,
+				phase: phase.into(),
+				message: Some(e.clone()),
+			},
+		);
+	}
+	state.unregister(&job_id);
+	result
+}
+
+#[tauri::command]
+pub async fn copy_entries(
+	app: AppHandle,
+	sources: Vec<String>,
+	dest_dir: String,
+	job_id: Option<String>,
+	state: State<'_, TransferState>,
+) -> Result<Vec<FileEntry>, String> {
+	let job_id = transfer_job_id(job_id);
+	let cancelled = state.register(&job_id);
+	let transfer = state.inner().clone();
+	tauri::async_runtime::spawn_blocking(move || {
+		copy_entries_sync(&app, &transfer, sources, dest_dir, job_id, cancelled)
+	})
+	.await
+	.map_err(|e| e.to_string())?
+}
+
+fn move_entries_sync(
+	app: &AppHandle,
+	state: &TransferState,
+	sources: Vec<String>,
+	dest_dir: String,
+	job_id: String,
+	cancelled: Arc<AtomicBool>,
+) -> Result<Vec<FileEntry>, String> {
+	let dest = PathBuf::from(&dest_dir);
+	if !dest.is_dir() {
+		return Err("Destination is not a directory".into());
+	}
+	let total = sources.len() as u64;
+	let mode = "move";
+
+	let result: Result<Vec<FileEntry>, String> = (|| {
+		let mut results = Vec::new();
+		for (i, src) in sources.into_iter().enumerate() {
+			check_cancelled(&cancelled)?;
+			let src_path = PathBuf::from(&src);
+			let name = src_path
+				.file_name()
+				.ok_or_else(|| format!("Invalid source: {src}"))?
+				.to_string_lossy()
+				.into_owned();
+			let target = unique_dest(&dest, &name, Some(&src_path));
+			let index = (i as u64) + 1;
+
+			emit_progress(
+				app,
+				state,
+				TransferProgress {
+					job_id: job_id.clone(),
+					mode: mode.into(),
+					index,
+					total,
+					name: name.clone(),
+					bytes_done: 0,
+					bytes_total: 0,
+					phase: "running".into(),
+					message: None,
+				},
+			);
+
+			// Same-folder move: uniquify returned the source path — nothing to do.
+			if paths_same(&src_path, &target) {
+				results.push(entry_from_path(&src_path)?);
+				continue;
+			}
+
+			let renamed = fs::rename(&src_path, &target).is_ok();
+			if !renamed {
+				copy_path_with_progress(
+					app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
+				)?;
+				if src_path.is_dir() {
+					fs::remove_dir_all(&src_path).map_err(|e| e.to_string())?;
+				} else {
+					fs::remove_file(&src_path).map_err(|e| e.to_string())?;
+				}
+			} else {
+				emit_progress(
+					app,
+					state,
+					TransferProgress {
+						job_id: job_id.clone(),
+						mode: mode.into(),
+						index,
+						total,
+						name: name.clone(),
+						bytes_done: 1,
+						bytes_total: 1,
+						phase: "running".into(),
+						message: None,
+					},
+				);
+			}
+			results.push(entry_from_path(&target)?);
+		}
+		emit_progress(
+			app,
+			state,
+			TransferProgress {
+				job_id: job_id.clone(),
+				mode: mode.into(),
+				index: total,
+				total,
+				name: String::new(),
+				bytes_done: 1,
+				bytes_total: 1,
+				phase: "done".into(),
+				message: None,
+			},
+		);
+		Ok(results)
+	})();
+
+	if let Err(ref e) = result {
+		let phase = if e.contains("cancelled") {
+			"cancelled"
+		} else {
+			"error"
+		};
+		emit_progress(
+			app,
+			state,
 			TransferProgress {
 				job_id: job_id.clone(),
 				mode: mode.into(),
@@ -516,122 +666,14 @@ pub async fn move_entries(
 	job_id: Option<String>,
 	state: State<'_, TransferState>,
 ) -> Result<Vec<FileEntry>, String> {
-	let dest = PathBuf::from(&dest_dir);
-	if !dest.is_dir() {
-		return Err("Destination is not a directory".into());
-	}
 	let job_id = transfer_job_id(job_id);
 	let cancelled = state.register(&job_id);
-	let total = sources.len() as u64;
-	let mode = "move";
-
-	let result: Result<Vec<FileEntry>, String> = (|| {
-		let mut results = Vec::new();
-		for (i, src) in sources.into_iter().enumerate() {
-			check_cancelled(&cancelled)?;
-			let src_path = PathBuf::from(&src);
-			let name = src_path
-				.file_name()
-				.ok_or_else(|| format!("Invalid source: {src}"))?
-				.to_string_lossy()
-				.into_owned();
-			let target = unique_dest(&dest, &name, Some(&src_path));
-			let index = (i as u64) + 1;
-
-			emit_progress(
-				&app,
-				&state,
-				TransferProgress {
-					job_id: job_id.clone(),
-					mode: mode.into(),
-					index,
-					total,
-					name: name.clone(),
-					bytes_done: 0,
-					bytes_total: 0,
-					phase: "running".into(),
-					message: None,
-				},
-			);
-
-			// Same-folder move: uniquify returned the source path — nothing to do.
-			if paths_same(&src_path, &target) {
-				results.push(entry_from_path(&src_path)?);
-				continue;
-			}
-
-			let renamed = fs::rename(&src_path, &target).is_ok();
-			if !renamed {
-				copy_path_with_progress(
-					&app, &state, &job_id, mode, &src_path, &target, &name, index, total,
-					&cancelled,
-				)?;
-				if src_path.is_dir() {
-					fs::remove_dir_all(&src_path).map_err(|e| e.to_string())?;
-				} else {
-					fs::remove_file(&src_path).map_err(|e| e.to_string())?;
-				}
-			} else {
-				emit_progress(
-					&app,
-					&state,
-					TransferProgress {
-						job_id: job_id.clone(),
-						mode: mode.into(),
-						index,
-						total,
-						name: name.clone(),
-						bytes_done: 1,
-						bytes_total: 1,
-						phase: "running".into(),
-						message: None,
-					},
-				);
-			}
-			results.push(entry_from_path(&target)?);
-		}
-		emit_progress(
-			&app,
-			&state,
-			TransferProgress {
-				job_id: job_id.clone(),
-				mode: mode.into(),
-				index: total,
-				total,
-				name: String::new(),
-				bytes_done: 1,
-				bytes_total: 1,
-				phase: "done".into(),
-				message: None,
-			},
-		);
-		Ok(results)
-	})();
-
-	if let Err(ref e) = result {
-		let phase = if e.contains("cancelled") {
-			"cancelled"
-		} else {
-			"error"
-		};
-		emit_progress(
-			&app,
-			&state,
-			TransferProgress {
-				job_id: job_id.clone(),
-				mode: mode.into(),
-				index: 0,
-				total,
-				name: String::new(),
-				bytes_done: 0,
-				bytes_total: 0,
-				phase: phase.into(),
-				message: Some(e.clone()),
-			},
-		);
-	}
-	state.unregister(&job_id);
-	result
+	let transfer = state.inner().clone();
+	tauri::async_runtime::spawn_blocking(move || {
+		move_entries_sync(&app, &transfer, sources, dest_dir, job_id, cancelled)
+	})
+	.await
+	.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -706,7 +748,7 @@ pub async fn get_entry_properties(path: String) -> Result<EntryProperties, Strin
 		let created = metadata.created().ok().and_then(system_time_to_millis);
 		let modified = metadata.modified().ok().and_then(system_time_to_millis);
 		let readonly = metadata.permissions().readonly();
-		let hidden = is_hidden(&p, &name);
+		let hidden = is_hidden(&name, &metadata);
 		let is_dir = metadata.is_dir();
 
 		let (size, size_on_disk, file_count, folder_count, kind) = if is_dir {
@@ -797,14 +839,16 @@ pub async fn open_in_new_window(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn read_text_preview(path: String, max_bytes: Option<usize>) -> Result<String, String> {
-	let limit = max_bytes.unwrap_or(256 * 1024);
-	let data = fs::read(&path).map_err(|e| e.to_string())?;
-	let slice = if data.len() > limit {
-		&data[..limit]
-	} else {
-		&data
-	};
-	Ok(String::from_utf8_lossy(slice).into_owned())
+	tauri::async_runtime::spawn_blocking(move || {
+		let limit = max_bytes.unwrap_or(256 * 1024);
+		let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
+		let mut buf = vec![0u8; limit];
+		let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+		buf.truncate(n);
+		Ok(String::from_utf8_lossy(&buf).into_owned())
+	})
+	.await
+	.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
