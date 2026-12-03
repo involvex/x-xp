@@ -33,7 +33,7 @@ import type {
 import {AddressBar} from './AddressBar'
 import {ColumnsView} from './ColumnsView'
 import {ContextMenu, type ContextMenuState} from './ContextMenu'
-import {DND_MIME, FileList} from './FileList'
+import {DND_MIME, FileList, type FileListHandle} from './FileList'
 import {HomePage} from './HomePage'
 import {LocksmithModal} from './LocksmithModal'
 import {PropertiesModal} from './PropertiesModal'
@@ -68,6 +68,7 @@ interface ExplorerPaneProps {
 	onClipboard: (clip: ClipboardState | null) => void
 	onFocus: () => void
 	onToast: (msg: string) => void
+	showPreview?: boolean
 	onPreviewEntry: (entry: FileEntry | null) => void
 	onAddBookmark: (path: string, label: string) => void
 	onOpenNewTab: (path: string) => void
@@ -128,6 +129,7 @@ export function ExplorerPane({
 	onClipboard,
 	onFocus,
 	onToast,
+	showPreview = false,
 	onPreviewEntry,
 	onAddBookmark,
 	onOpenNewTab,
@@ -170,6 +172,9 @@ export function ExplorerPane({
 	const [folderSizes, setFolderSizes] = useState<Record<string, number | null>>(
 		{},
 	)
+	const folderSizeCacheRef = useRef(new Map<string, number>())
+	const loadGenRef = useRef(0)
+	const fileListRef = useRef<FileListHandle>(null)
 	const [lastWatchUpdate, setLastWatchUpdate] = useState<number | null>(null)
 	const atHome = isHomePath(path)
 	const atRecycle = isRecyclePath(path)
@@ -183,9 +188,29 @@ export function ExplorerPane({
 		)
 	}
 
+	const applyListing = useCallback((res: FileEntry[]) => {
+		setEntries(res)
+		setSelected(prev => {
+			const alive = new Set(res.map(e => e.path))
+			return new Set([...prev].filter(x => alive.has(x)))
+		})
+		setAnchor(a => (a && res.some(e => e.path === a) ? a : null))
+		setFolderSizes(prev => {
+			const next: Record<string, number | null> = {}
+			for (const e of res) {
+				if (!e.isDir) continue
+				const cached = folderSizeCacheRef.current.get(e.path)
+				if (cached !== undefined) next[e.path] = cached
+				else if (e.path in prev) next[e.path] = prev[e.path]
+			}
+			return next
+		})
+	}, [])
+
 	const load = useCallback(
 		async (p: string) => {
 			if (isVirtualPath(p)) {
+				loadGenRef.current += 1
 				setEntries([])
 				setSelected(new Set())
 				setSearchEntries(null)
@@ -195,44 +220,43 @@ export function ExplorerPane({
 				setLoading(false)
 				return
 			}
+			const gen = ++loadGenRef.current
 			setLoading(true)
 			setLoadError(null)
 			try {
 				const res = await api.readDir(p)
-				setEntries(res)
-				setSelected(new Set())
+				if (gen !== loadGenRef.current) return
+				applyListing(res)
 				setSearchEntries(null)
 				setTruncated(false)
-				setFolderSizes({})
 			} catch (e) {
+				if (gen !== loadGenRef.current) return
 				const msg = String(e)
 				setEntries([])
 				setLoadError(msg)
 				onToast(msg)
 			} finally {
-				setLoading(false)
+				if (gen === loadGenRef.current) setLoading(false)
 			}
 		},
-		[onToast],
+		[onToast, applyListing],
 	)
 
-	const softLoad = useCallback(async (p: string) => {
-		if (isVirtualPath(p)) return
-		try {
-			const res = await api.readDir(p)
-			setEntries(res)
-			setSelected(prev => {
-				const alive = new Set(res.map(e => e.path))
-				const next = new Set([...prev].filter(x => alive.has(x)))
-				return next
-			})
-			setAnchor(a => (a && res.some(e => e.path === a) ? a : null))
-			setFolderSizes({})
-			setLastWatchUpdate(Date.now())
-		} catch {
-			/* transient — e.g. folder deleted mid-watch */
-		}
-	}, [])
+	const softLoad = useCallback(
+		async (p: string) => {
+			if (isVirtualPath(p)) return
+			const gen = loadGenRef.current
+			try {
+				const res = await api.readDir(p)
+				if (gen !== loadGenRef.current) return
+				applyListing(res)
+				setLastWatchUpdate(Date.now())
+			} catch {
+				/* transient — e.g. folder deleted mid-watch */
+			}
+		},
+		[applyListing],
+	)
 
 	useEffect(() => {
 		void load(path)
@@ -371,6 +395,16 @@ export function ExplorerPane({
 		[visible, selected],
 	)
 
+	const folderDirKey = useMemo(
+		() =>
+			visible
+				.filter(e => e.isDir)
+				.map(e => e.path)
+				.sort()
+				.join('\0'),
+		[visible],
+	)
+
 	useEffect(() => {
 		if (
 			!showFolderSizes ||
@@ -380,39 +414,63 @@ export function ExplorerPane({
 		) {
 			return
 		}
-		const dirs = visible.filter(e => e.isDir).map(e => e.path)
+		const dirs = folderDirKey ? folderDirKey.split('\0') : []
 		if (dirs.length === 0) return
 		let cancelled = false
+		const toFetch = dirs.filter(p => !folderSizeCacheRef.current.has(p))
 		setFolderSizes(prev => {
 			const next = {...prev}
 			for (const p of dirs) {
-				if (!(p in next)) next[p] = null
+				const cached = folderSizeCacheRef.current.get(p)
+				if (cached !== undefined) next[p] = cached
+				else if (!(p in next)) next[p] = null
 			}
 			return next
 		})
+		if (toFetch.length === 0) return
+
+		const concurrency = 3
 		void (async () => {
-			for (const dirPath of dirs) {
-				if (cancelled) return
-				try {
-					const size = await api.getFolderSize(dirPath)
-					if (cancelled) return
-					setFolderSizes(prev => ({...prev, [dirPath]: size}))
-				} catch {
-					if (!cancelled) {
-						setFolderSizes(prev => ({...prev, [dirPath]: 0}))
+			let cursor = 0
+			const workers = Array.from(
+				{length: Math.min(concurrency, toFetch.length)},
+				async () => {
+					while (!cancelled) {
+						const i = cursor++
+						if (i >= toFetch.length) return
+						const dirPath = toFetch[i]
+						try {
+							const size = await api.getFolderSize(dirPath)
+							if (cancelled) return
+							folderSizeCacheRef.current.set(dirPath, size)
+							setFolderSizes(prev => ({...prev, [dirPath]: size}))
+						} catch {
+							if (!cancelled) {
+								folderSizeCacheRef.current.set(dirPath, 0)
+								setFolderSizes(prev => ({...prev, [dirPath]: 0}))
+							}
+						}
 					}
-				}
-			}
+				},
+			)
+			await Promise.all(workers)
 		})()
 		return () => {
 			cancelled = true
 		}
-	}, [showFolderSizes, path, viewMode, visible, atVirtual, searchActive])
+	}, [
+		showFolderSizes,
+		path,
+		viewMode,
+		folderDirKey,
+		atVirtual,
+		searchActive,
+	])
 
 	useEffect(() => {
-		if (!active) return
+		if (!active || !showPreview) return
 		onPreviewEntry(selectedEntries[0] ?? null)
-	}, [selectedEntries, active, onPreviewEntry])
+	}, [selectedEntries, active, showPreview, onPreviewEntry])
 
 	const navigate = (next: string) => {
 		onPathChange(next)
@@ -449,6 +507,7 @@ export function ExplorerPane({
 	}
 
 	const scrollPathIntoView = (entryPath: string) => {
+		if (fileListRef.current?.scrollToPath(entryPath)) return
 		requestAnimationFrame(() => {
 			const el = document.querySelector(
 				`[data-path="${CSS.escape(entryPath)}"]`,
@@ -835,8 +894,12 @@ export function ExplorerPane({
 	useEffect(() => {
 		if (!active) return
 		const onKey = (e: KeyboardEvent) => {
-			const tag = (e.target as HTMLElement)?.tagName
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+			const el = e.target as HTMLElement | null
+			if (el?.closest('input, textarea, select, [contenteditable="true"]')) {
+				return
+			}
+			const btn = el?.closest('button')
+			if (btn && !btn.hasAttribute('data-path')) return
 			if (atHome || atRecycle) return
 
 			if (e.key === 'Escape' && searchActive) {
@@ -1157,6 +1220,7 @@ export function ExplorerPane({
 				/>
 			) : (
 				<FileList
+					ref={fileListRef}
 					locale={locale}
 					entries={visible}
 					selected={selected}

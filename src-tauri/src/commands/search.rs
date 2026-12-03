@@ -57,15 +57,12 @@ fn job_id_or_new(job_id: Option<String>) -> String {
 		})
 }
 
-#[tauri::command]
-pub async fn search_by_name(
+fn search_by_name_sync(
 	root: String,
 	query: String,
-	max_results: Option<usize>,
-	job_id: Option<String>,
-	state: State<'_, SearchState>,
+	limit: usize,
+	cancelled: Arc<AtomicBool>,
 ) -> Result<SearchResult, String> {
-	let limit = max_results.unwrap_or(200);
 	let q = query.to_lowercase();
 	if q.is_empty() {
 		return Ok(SearchResult {
@@ -79,9 +76,6 @@ pub async fn search_by_name(
 	if !root_path.is_dir() {
 		return Err("Search root is not a directory".into());
 	}
-
-	let job_id = job_id_or_new(job_id);
-	let cancelled = state.register(&job_id);
 
 	let mut entries = Vec::new();
 	let mut truncated = false;
@@ -128,13 +122,33 @@ pub async fn search_by_name(
 		});
 	}
 
-	state.unregister(&job_id);
-
 	Ok(SearchResult {
 		entries,
 		truncated,
 		cancelled: was_cancelled,
 	})
+}
+
+#[tauri::command]
+pub async fn search_by_name(
+	root: String,
+	query: String,
+	max_results: Option<usize>,
+	job_id: Option<String>,
+	state: State<'_, SearchState>,
+) -> Result<SearchResult, String> {
+	let limit = max_results.unwrap_or(200);
+	let job_id = job_id_or_new(job_id);
+	let cancelled = state.register(&job_id);
+
+	let result = tauri::async_runtime::spawn_blocking(move || {
+		search_by_name_sync(root, query, limit, cancelled)
+	})
+	.await
+	.map_err(|e| e.to_string())?;
+
+	state.unregister(&job_id);
+	result
 }
 
 #[tauri::command]

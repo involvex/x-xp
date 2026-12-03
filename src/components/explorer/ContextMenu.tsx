@@ -148,6 +148,18 @@ export function ContextMenu({
 		setEditingTagId(null)
 	}, [menu?.x, menu?.y, menu?.path])
 
+	useEffect(() => {
+		if (!menu) return
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape') return
+			e.preventDefault()
+			e.stopPropagation()
+			onClose()
+		}
+		window.addEventListener('keydown', onKey, true)
+		return () => window.removeEventListener('keydown', onKey, true)
+	}, [menu, onClose])
+
 	if (!menu) return null
 
 	const item =

@@ -19,16 +19,17 @@ pub struct TransferProgress {
 	pub message: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct TransferState {
-	jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
-	last_emit: Mutex<HashMap<String, Instant>>,
+	jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+	last_emit: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl Default for TransferState {
 	fn default() -> Self {
 		Self {
-			jobs: Mutex::new(HashMap::new()),
-			last_emit: Mutex::new(HashMap::new()),
+			jobs: Arc::new(Mutex::new(HashMap::new())),
+			last_emit: Arc::new(Mutex::new(HashMap::new())),
 		}
 	}
 }

@@ -13,7 +13,7 @@ This document provides instructions for AI agents working on the x-xp codebase. 
 
 ## Current work
 
-See [ROADMAP.md](./ROADMAP.md). Active item: none (OS clipboard / drop-in / drag-out shipped); next candidates under Later.
+See [ROADMAP.md](./ROADMAP.md). Active item: none (list virtualization + tag-push release CI shipped); next candidates under Later (search streaming, Store packaging).
 
 ## Useful Commands
 
@@ -172,6 +172,15 @@ x-xp/
 - Update `CHANGELOG.md` with release notes following the existing format.
 - Current version: **0.2.2**
 - Keep versions in sync across `package.json`, `src/lib/version.ts`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+
+### Cutting a GitHub Release
+
+1. Bump version in all four files above and move `## Unreleased` notes in `CHANGELOG.md` under the new version heading.
+2. Commit on the branch you want to ship.
+3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z` (tag must match `v*`).
+4. `.github/workflows/release.yml` builds Windows **MSI + NSIS** on `windows-latest` and publishes a GitHub Release for that tag via `tauri-apps/tauri-action`.
+
+Microsoft Store (later): create the Partner Center product as **EXE or MSI app** (not MSIX/PWA). Store builds need Authenticode signing, silent install, offline WebView2, and a versioned HTTPS installer URL; omit install-time default-handler WiX for Store packages.
 
 ### Security & System Changes
 

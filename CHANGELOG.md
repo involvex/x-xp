@@ -7,10 +7,22 @@
 - **OS clipboard** — Copy/Cut place files on the Windows clipboard (`CF_HDROP` + Preferred DropEffect) so Explorer can paste; Paste reads Explorer/Desktop file lists
 - **OS drop-in** — Drop files from Explorer or Desktop into a folder (Ctrl = copy, Shift = move; default copy)
 - **OS drag-out** — Drag files from x-xp onto Explorer / Desktop (`tauri-plugin-drag`)
+- **List virtualization** — Details / list / icons only mount visible rows
+- **Release CI** — Pushing a `v*` tag builds MSI + NSIS and publishes a GitHub Release
+
+### Changed
+
+- Directory listing, search, and copy/move run off the UI async runtime (`spawn_blocking`)
+- Drive list uses `GetLogicalDrives` instead of probing A:–Z
+- Folder-size walks are cached and capped to a few concurrent jobs
+- Transfer progress no longer re-renders the whole explorer tree
 
 ### Fixed
 
 - Same-folder move no longer renames to `name (1)` when the only collision is the source itself
+- Fast navigation no longer applies a stale listing or blanks the pane while loading
+- Text preview reads only the capped byte range
+- Arrow keys ignore toolbar buttons; Escape closes the context menu
 
 ## 0.2.2 — 2026-12-02
 
