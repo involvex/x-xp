@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.3 — 2026-12-03
+
 ### Added
 
 - **OS clipboard** — Copy/Cut place files on the Windows clipboard (`CF_HDROP` + Preferred DropEffect) so Explorer can paste; Paste reads Explorer/Desktop file lists
