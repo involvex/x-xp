@@ -27,6 +27,9 @@ pub struct FileEntry {
 	pub modified: Option<i64>,
 	pub readonly: bool,
 	pub hidden: bool,
+	/// Free bytes when this entry is a volume root; omitted for normal files.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub free_space: Option<u64>,
 }
 
 fn system_time_to_millis(time: SystemTime) -> Option<i64> {
@@ -78,6 +81,7 @@ fn entry_from_path(path: &Path) -> Result<FileEntry, String> {
 		modified,
 		readonly,
 		hidden,
+		free_space: None,
 	})
 }
 
@@ -120,12 +124,32 @@ pub async fn read_dir(path: String) -> Result<Vec<FileEntry>, String> {
 		.map_err(|e| e.to_string())?
 }
 
+#[cfg(windows)]
+fn wide_null(s: &str) -> Vec<u16> {
+	s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn from_wide_buf(buf: &[u16]) -> String {
+	let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+	String::from_utf16_lossy(&buf[..len])
+}
+
 #[tauri::command]
 pub async fn get_drives() -> Result<Vec<FileEntry>, String> {
 	tauri::async_runtime::spawn_blocking(|| {
 		#[cfg(windows)]
 		{
-			use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+			use windows::core::PCWSTR;
+			use windows::Win32::Storage::FileSystem::{
+				GetDiskFreeSpaceExW, GetLogicalDrives, GetVolumeInformationW,
+			};
+			use windows::Win32::System::Diagnostics::Debug::{
+				SetErrorMode, SEM_FAILCRITICALERRORS,
+			};
+
+			// Avoid "no disk in drive" modal dialogs for empty removable slots.
+			let prev = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
 			let mask = unsafe { GetLogicalDrives() };
 			let mut drives = Vec::new();
 			for i in 0..26u32 {
@@ -134,16 +158,57 @@ pub async fn get_drives() -> Result<Vec<FileEntry>, String> {
 				}
 				let letter = (b'A' + i as u8) as char;
 				let root = format!("{letter}:\\");
+				let root_wide = wide_null(&root);
+				let root_pcw = PCWSTR(root_wide.as_ptr());
+
+				let mut label_buf = [0u16; 261];
+				let label = unsafe {
+					GetVolumeInformationW(
+						root_pcw,
+						Some(&mut label_buf),
+						None,
+						None,
+						None,
+						None,
+					)
+				}
+				.ok()
+				.map(|_| from_wide_buf(&label_buf))
+				.unwrap_or_default();
+
+				let mut free_bytes = 0u64;
+				let mut total_bytes = 0u64;
+				let space_ok = unsafe {
+					GetDiskFreeSpaceExW(
+						root_pcw,
+						Some(&mut free_bytes),
+						Some(&mut total_bytes),
+						None,
+					)
+				}
+				.is_ok();
+
+				let letter_label = format!("{letter}:");
+				let display = if label.is_empty() {
+					format!("Local Disk ({letter_label})")
+				} else {
+					format!("{label} ({letter_label})")
+				};
+
 				drives.push(FileEntry {
-					name: root.clone(),
+					name: display,
 					path: root,
 					is_dir: true,
-					size: 0,
+					size: if space_ok { total_bytes } else { 0 },
 					extension: String::new(),
 					modified: None,
 					readonly: false,
 					hidden: false,
+					free_space: if space_ok { Some(free_bytes) } else { None },
 				});
+			}
+			unsafe {
+				let _ = SetErrorMode(prev);
 			}
 			return Ok(drives);
 		}
@@ -158,6 +223,7 @@ pub async fn get_drives() -> Result<Vec<FileEntry>, String> {
 				modified: None,
 				readonly: false,
 				hidden: false,
+				free_space: None,
 			}])
 		}
 	})

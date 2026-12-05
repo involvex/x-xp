@@ -1,5 +1,5 @@
 import {useState, type ReactNode} from 'react'
-import {api, pathBasename} from '../../lib/api'
+import {api, formatSize, pathBasename} from '../../lib/api'
 import type {
 	BuiltinMenuAction,
 	ContextMenuSettings,
@@ -305,27 +305,36 @@ export function HomePage({
 			</Section>
 
 			<Section title={L('drives')}>
-				{drives.map(d => (
-					<Tile
-						key={d.path}
-						label={d.name}
-						sub={d.path}
-						isDir
-						draggable
-						onClick={() => onNavigate(d.path)}
-						onDragStart={e => setNavDragData(e.dataTransfer, d.path)}
-						onContextMenu={e => {
-							e.preventDefault()
-							setMenu({
-								x: e.clientX,
-								y: e.clientY,
-								path: d.path,
-								isDir: true,
-								sidebar: {kind: 'drive'},
-							})
-						}}
-					/>
-				))}
+				{drives.map(d => {
+					const free = d.freeSpace
+					const sub =
+						free != null && d.size > 0
+							? L('driveSpace')
+									.replace('{free}', formatSize(free))
+									.replace('{total}', formatSize(d.size))
+							: d.path
+					return (
+						<Tile
+							key={d.path}
+							label={d.name}
+							sub={sub}
+							isDir
+							draggable
+							onClick={() => onNavigate(d.path)}
+							onDragStart={e => setNavDragData(e.dataTransfer, d.path)}
+							onContextMenu={e => {
+								e.preventDefault()
+								setMenu({
+									x: e.clientX,
+									y: e.clientY,
+									path: d.path,
+									isDir: true,
+									sidebar: {kind: 'drive'},
+								})
+							}}
+						/>
+					)
+				})}
 			</Section>
 
 			{bookmarks.length > 0 && (

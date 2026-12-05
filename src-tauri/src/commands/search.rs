@@ -264,6 +264,7 @@ fn search_by_name_sync(
 			modified: None,
 			readonly: meta.permissions().readonly(),
 			hidden: false,
+			free_space: None,
 		});
 
 		if batch.len() >= HIT_BATCH_SIZE {

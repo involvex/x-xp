@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **This PC volume info** — drive tiles show volume label plus free/total space
+
+### Fixed
+
+- Dual-pane **Back/Forward** (Alt+←/→, mouse buttons) follows the focused pane
+- Color **tags** stay attached after rename or move (including folder descendants and undo/redo)
+
 ## 0.2.4 — 2026-12-03
 
 ### Added

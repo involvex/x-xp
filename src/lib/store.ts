@@ -486,14 +486,29 @@ export async function loadSession(): Promise<SessionSnapshot | null> {
 		tabs.some(t => t.id === raw.activeTabId)
 			? raw.activeTabId
 			: tabs[0].id
+	const rightPath =
+		typeof raw.rightPath === 'string' && raw.rightPath
+			? raw.rightPath
+			: HOME_PATH
+	const rawRightHistory = Array.isArray(raw.rightHistory)
+		? raw.rightHistory.filter((p): p is string => typeof p === 'string' && !!p)
+		: []
+	const rightHistory =
+		rawRightHistory.length > 0 ? rawRightHistory : [rightPath]
+	const rightHistoryIndex = Math.min(
+		Math.max(
+			0,
+			typeof raw.rightHistoryIndex === 'number' ? raw.rightHistoryIndex : 0,
+		),
+		rightHistory.length - 1,
+	)
 	return {
 		version: 1,
 		tabs,
 		activeTabId,
-		rightPath:
-			typeof raw.rightPath === 'string' && raw.rightPath
-				? raw.rightPath
-				: HOME_PATH,
+		rightPath: rightHistory[rightHistoryIndex] ?? rightPath,
+		rightHistory,
+		rightHistoryIndex,
 		activePane: raw.activePane === 'right' ? 'right' : 'left',
 		sort: sanitizeSort(raw.sort),
 		tagFilter: typeof raw.tagFilter === 'string' ? raw.tagFilter : null,
