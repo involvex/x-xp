@@ -79,6 +79,7 @@ interface ExplorerPaneProps {
 	onTogglePreview: () => void
 	onToggleTag: (paths: string[], tagId: string) => void
 	onUpdateTag: (tag: TagDef) => void
+	onRemapTagPaths?: (pairs: {from: string; to: string}[]) => void
 	toolPaths: ToolPaths
 	onDropComplete?: () => void
 	onClearSearch?: () => void
@@ -140,6 +141,7 @@ export function ExplorerPane({
 	onTogglePreview,
 	onToggleTag,
 	onUpdateTag,
+	onRemapTagPaths,
 	toolPaths,
 	onDropComplete,
 	onClearSearch,
@@ -655,9 +657,11 @@ export function ExplorerPane({
 				})
 			} else {
 				const results = await api.moveEntries(sources, path, jobId)
+				const pairs = pairTransfer(sources, results)
+				onRemapTagPaths?.(pairs)
 				onPushUndo?.({
 					type: 'move',
-					pairs: pairTransfer(sources, results),
+					pairs,
 				})
 				onClipboard(null)
 				if (fromOs) {
@@ -754,6 +758,7 @@ export function ExplorerPane({
 		try {
 			if (next !== renaming) {
 				await api.renameEntry(renaming, next)
+				onRemapTagPaths?.([{from: renaming, to: next}])
 				onPushUndo?.({type: 'rename', from: renaming, to: next})
 			}
 			setRenaming(null)
@@ -787,9 +792,11 @@ export function ExplorerPane({
 				})
 			} else {
 				const results = await api.moveEntries(filtered, destDir, jobId)
+				const pairs = pairTransfer(filtered, results)
+				onRemapTagPaths?.(pairs)
 				onPushUndo?.({
 					type: 'move',
-					pairs: pairTransfer(filtered, results),
+					pairs,
 				})
 			}
 			await load(path)

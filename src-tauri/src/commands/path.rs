@@ -136,6 +136,7 @@ pub async fn resolve_path(path: String) -> Result<FileEntry, String> {
 		modified: None,
 		readonly: metadata.permissions().readonly(),
 		hidden: false,
+		free_space: None,
 	})
 }
 

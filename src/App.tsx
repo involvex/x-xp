@@ -97,6 +97,7 @@ import {
 	type ToolPaths,
 	type UiAppearance,
 } from './lib/store'
+import {remapTagPaths} from './lib/tags'
 import {
 	performRedo,
 	performUndo,
@@ -160,6 +161,27 @@ function updateTabPath(tab: ExplorerTab, next: string): ExplorerTab {
 	}
 }
 
+type RightPaneNav = {
+	path: string
+	history: string[]
+	historyIndex: number
+}
+
+function initialRightNav(path = HOME_PATH): RightPaneNav {
+	return {path, history: [path], historyIndex: 0}
+}
+
+function pushRightNav(nav: RightPaneNav, next: string): RightPaneNav {
+	if (!next || next === nav.path) return {...nav, path: next || nav.path}
+	const history = nav.history.slice(0, nav.historyIndex + 1)
+	if (history[history.length - 1] !== next) history.push(next)
+	return {
+		path: next,
+		history,
+		historyIndex: history.length - 1,
+	}
+}
+
 export default function App() {
 	const [locale, setLocale] = useState<Locale>('en')
 	const [home, setHome] = useState('')
@@ -177,7 +199,8 @@ export default function App() {
 	const [tabs, setTabs] = useState<ExplorerTab[]>([])
 	const [activeTabId, setActiveTabId] = useState('')
 	const [activePane, setActivePane] = useState<'left' | 'right'>('left')
-	const [rightPath, setRightPath] = useState(HOME_PATH)
+	const [rightNav, setRightNav] = useState<RightPaneNav>(initialRightNav)
+	const rightPath = rightNav.path
 	const [viewMode, setViewMode] = useState<ViewMode>('details')
 	const [dualPane, setDualPane] = useState(false)
 	const [dualSplit, setDualSplit] = useState(DUAL_SPLIT_DEFAULT)
@@ -239,12 +262,27 @@ export default function App() {
 	const activeTab = tabs.find(t => t.id === activeTabId) ?? tabs[0]
 	const currentPath = activeTab?.path ?? HOME_PATH
 
-	const canBack = (activeTab?.historyIndex ?? 0) > 0
+	const canBack =
+		activePane === 'right' && dualPane
+			? rightNav.historyIndex > 0
+			: (activeTab?.historyIndex ?? 0) > 0
 	const canForward =
-		(activeTab?.historyIndex ?? 0) < (activeTab?.history.length ?? 1) - 1
+		activePane === 'right' && dualPane
+			? rightNav.historyIndex < rightNav.history.length - 1
+			: (activeTab?.historyIndex ?? 0) < (activeTab?.history.length ?? 1) - 1
 
 	const bumpReload = useCallback(() => {
 		setReloadToken(n => n + 1)
+	}, [])
+
+	const applyTagRemap = useCallback((pairs: {from: string; to: string}[]) => {
+		if (pairs.length === 0) return
+		setTagMap(prev => {
+			const next = remapTagPaths(prev, pairs)
+			if (next === prev) return prev
+			void saveTagMap(next)
+			return next
+		})
 	}, [])
 
 	const runLastUndo = useCallback(async () => {
@@ -256,6 +294,13 @@ export default function App() {
 		undoRef.current = stack
 		try {
 			const key = await performUndo(action)
+			if (action.type === 'rename') {
+				applyTagRemap([{from: action.to, to: action.from}])
+			} else if (action.type === 'move') {
+				applyTagRemap(
+					action.pairs.map(p => ({from: p.to, to: p.from})),
+				)
+			}
 			redoRef.current = pushUndo(redoRef.current, action)
 			showToast(t(key, locale))
 			bumpReload()
@@ -266,7 +311,7 @@ export default function App() {
 				msg.includes('undoDeleteFailed') ? t('undoDeleteFailed', locale) : msg,
 			)
 		}
-	}, [bumpReload, locale, showToast])
+	}, [applyTagRemap, bumpReload, locale, showToast])
 
 	const runLastRedo = useCallback(async () => {
 		const {stack, action} = popUndo(redoRef.current)
@@ -277,6 +322,11 @@ export default function App() {
 		redoRef.current = stack
 		try {
 			const {key, action: next} = await performRedo(action)
+			if (next.type === 'rename') {
+				applyTagRemap([{from: next.from, to: next.to}])
+			} else if (next.type === 'move') {
+				applyTagRemap(next.pairs)
+			}
 			undoRef.current = pushUndo(undoRef.current, next)
 			showToast(t(key, locale))
 			bumpReload()
@@ -284,7 +334,7 @@ export default function App() {
 			redoRef.current = pushUndo(redoRef.current, action)
 			showToast(String(e))
 		}
-	}, [bumpReload, locale, showToast])
+	}, [applyTagRemap, bumpReload, locale, showToast])
 
 	const pushUndoAction = useCallback(
 		(action: UndoAction) => {
@@ -334,7 +384,7 @@ export default function App() {
 					? next
 					: await resolveOpenPath(next)
 				if (activePane === 'right' && dualPane) {
-					setRightPath(resolved)
+					setRightNav(nav => pushRightNav(nav, resolved))
 					void recordNavigate(resolved)
 				} else {
 					setTabs(prev =>
@@ -350,6 +400,20 @@ export default function App() {
 	)
 
 	const goHistory = (delta: number) => {
+		if (activePane === 'right' && dualPane) {
+			setRightNav(nav => {
+				const idx = Math.min(
+					Math.max(0, nav.historyIndex + delta),
+					nav.history.length - 1,
+				)
+				return {
+					...nav,
+					historyIndex: idx,
+					path: nav.history[idx] ?? nav.path,
+				}
+			})
+			return
+		}
 		setTabs(prev =>
 			prev.map(t => {
 				if (t.id !== activeTabId) return t
@@ -513,13 +577,38 @@ export default function App() {
 							: restoredTabs[0].id
 						setTabs(restoredTabs)
 						setActiveTabId(activeId)
-						setRightPath(
-							isVirtualPath(session.rightPath)
-								? session.rightPath
-								: await resolveOpenPath(session.rightPath).catch(
-										() => HOME_PATH,
-									),
-						)
+						{
+							const sessionHistory =
+								session.rightHistory && session.rightHistory.length > 0
+									? session.rightHistory
+									: [session.rightPath]
+							const resolvedHistory = await Promise.all(
+								sessionHistory.map(async hp =>
+									isVirtualPath(hp)
+										? hp
+										: resolveOpenPath(hp).catch(() => hp),
+								),
+							)
+							const historyIndex = Math.min(
+								typeof session.rightHistoryIndex === 'number'
+									? session.rightHistoryIndex
+									: 0,
+								Math.max(0, resolvedHistory.length - 1),
+							)
+							const path =
+								resolvedHistory[historyIndex] ??
+								(isVirtualPath(session.rightPath)
+									? session.rightPath
+									: await resolveOpenPath(session.rightPath).catch(
+											() => HOME_PATH,
+										))
+							setRightNav({
+								path,
+								history:
+									resolvedHistory.length > 0 ? resolvedHistory : [path],
+								historyIndex,
+							})
+						}
 						setActivePane(session.activePane)
 						setSort(session.sort)
 						setTagFilter(session.tagFilter)
@@ -532,7 +621,7 @@ export default function App() {
 						const tab = newTab(initial)
 						setTabs([tab])
 						setActiveTabId(tab.id)
-						setRightPath(HOME_PATH)
+						setRightNav(initialRightNav())
 					}
 				} else {
 					const rawInitial =
@@ -543,7 +632,7 @@ export default function App() {
 					const tab = newTab(initial)
 					setTabs([tab])
 					setActiveTabId(tab.id)
-					setRightPath(HOME_PATH)
+					setRightNav(initialRightNav())
 				}
 
 				if (startup) {
@@ -622,13 +711,25 @@ export default function App() {
 				tabs,
 				activeTabId,
 				rightPath,
+				rightHistory: rightNav.history,
+				rightHistoryIndex: rightNav.historyIndex,
 				activePane,
 				sort,
 				tagFilter,
 			})
 		}, 300)
 		return () => window.clearTimeout(handle)
-	}, [ready, tabs, activeTabId, rightPath, activePane, sort, tagFilter])
+	}, [
+		ready,
+		tabs,
+		activeTabId,
+		rightPath,
+		rightNav.history,
+		rightNav.historyIndex,
+		activePane,
+		sort,
+		tagFilter,
+	])
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
@@ -1079,7 +1180,7 @@ export default function App() {
 			setDualPane(true)
 			void saveDualPane(true)
 		}
-		if (activePane === 'left') setRightPath(folderPath)
+		if (activePane === 'left') setRightNav(nav => pushRightNav(nav, folderPath))
 		else navigateTab(folderPath)
 	}
 
@@ -1123,7 +1224,7 @@ export default function App() {
 			if (side === 'right') {
 				setDualPane(true)
 				void saveDualPane(true)
-				setRightPath(path)
+				setRightNav(nav => pushRightNav(nav, path))
 				setActivePane('right')
 			} else {
 				navigateActive(path)
@@ -1354,6 +1455,7 @@ export default function App() {
 		onTogglePreview: togglePreview,
 		onToggleTag: toggleTagOnPaths,
 		onUpdateTag: updateTagDef,
+		onRemapTagPaths: applyTagRemap,
 		toolPaths,
 		onDropComplete: bumpReload,
 		onClearSearch: () => setSearchQuery(''),
@@ -1545,7 +1647,7 @@ export default function App() {
 											activePane === 'right' ? focusAddressNonce : 0
 										}
 										onPathChange={p => {
-											setRightPath(p)
+											setRightNav(nav => pushRightNav(nav, p))
 											void recordNavigate(p)
 										}}
 										onFocus={() => setActivePane('right')}

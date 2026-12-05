@@ -6,12 +6,9 @@ _(empty — pick from Later)_
 
 ## Later
 
-- This PC: volume label and free/total space
-- Dual-pane back/forward that follows the focused pane
 - Recycle Bin empty-all
 - Copy/move overwrite vs skip vs rename (instead of silent `(1)`)
 - Shell icons / thumbnails
-- Remap tags on rename/move
 - 7z/rar (beyond zip)
 - Git status column
 - Fluent / Mica polish
@@ -26,3 +23,6 @@ _(empty — pick from Later)_
 - [x] List virtualization for large folders
 - [x] Automated release CI (tag `v*` → GitHub Release with MSI/NSIS)
 - [x] Filename search with globs, type chips, and streaming past 200 hits
+- [x] This PC: volume label and free/total space
+- [x] Dual-pane back/forward that follows the focused pane
+- [x] Remap tags on rename/move

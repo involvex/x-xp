@@ -7,6 +7,8 @@ export interface FileEntry {
 	modified: number | null
 	readonly: boolean
 	hidden: boolean
+	/** Free bytes when this entry is a volume root. */
+	freeSpace?: number | null
 }
 
 export interface KnownFolder {
@@ -71,6 +73,9 @@ export interface SessionSnapshot {
 	tabs: ExplorerTab[]
 	activeTabId: string
 	rightPath: string
+	/** Dual-pane right history; omitted in older sessions. */
+	rightHistory?: string[]
+	rightHistoryIndex?: number
 	activePane: 'left' | 'right'
 	sort: SortState
 	tagFilter: string | null

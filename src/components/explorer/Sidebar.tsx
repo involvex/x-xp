@@ -1,5 +1,5 @@
 import {useCallback, useRef, useState} from 'react'
-import {api, pathBasename} from '../../lib/api'
+import {api, formatSize, pathBasename} from '../../lib/api'
 import type {
 	BuiltinMenuAction,
 	ContextMenuSettings,
@@ -93,6 +93,7 @@ function stubEntry(path: string, name: string): FileEntry {
 		modified: null,
 		readonly: false,
 		hidden: false,
+		freeSpace: null,
 	}
 }
 
@@ -617,25 +618,37 @@ export function Sidebar({
 					return (
 						<section key={sectionId}>
 							{header}
-							{drives.map(d => (
-								<button
-									key={d.path}
-									type="button"
-									className={item(
-										!isHomePath(currentPath) &&
-											!isRecyclePath(currentPath) &&
-											currentPath
-												.toLowerCase()
-												.startsWith(d.path.toLowerCase()),
-									)}
-									onClick={() => onNavigate(d.path)}
-									onContextMenu={e => openCtx(e, d.path, 'drive')}
-									draggable
-									onDragStart={e => setNavDragData(e.dataTransfer, d.path)}
-								>
-									{d.name}
-								</button>
-							))}
+							{drives.map(d => {
+								const free = d.freeSpace
+								const title =
+									free != null && d.size > 0
+										? L('driveSpace')
+												.replace('{free}', formatSize(free))
+												.replace('{total}', formatSize(d.size))
+										: d.path
+								return (
+									<button
+										key={d.path}
+										type="button"
+										title={title}
+										className={item(
+											!isHomePath(currentPath) &&
+												!isRecyclePath(currentPath) &&
+												currentPath
+													.toLowerCase()
+													.startsWith(d.path.toLowerCase()),
+										)}
+										onClick={() => onNavigate(d.path)}
+										onContextMenu={e => openCtx(e, d.path, 'drive')}
+										draggable
+										onDragStart={e =>
+											setNavDragData(e.dataTransfer, d.path)
+										}
+									>
+										{d.name}
+									</button>
+								)
+							})}
 							<button
 								type="button"
 								className={item(isRecyclePath(currentPath))}
