@@ -19,6 +19,11 @@ import {listenSearchHits, type SearchTypeFilter} from '../../lib/search'
 import {sortEntries} from '../../lib/sort'
 import type {ToolPaths} from '../../lib/store'
 import {newTransferJobId} from '../../lib/transfer'
+import {
+	resolveTransferConflicts,
+	type ConflictDecision,
+	type ConflictPromptInfo,
+} from '../../lib/transferConflicts'
 import {pairTransfer, type UndoAction} from '../../lib/undo'
 import type {
 	Bookmark,
@@ -41,6 +46,7 @@ import {PropertiesModal} from './PropertiesModal'
 import {RecycleBinView} from './RecycleBinView'
 import {SearchResultsPanel} from './SearchResultsPanel'
 import {StatusBar} from './StatusBar'
+import {TransferConflictModal} from './TransferConflictModal'
 
 interface ExplorerPaneProps {
 	locale: Locale
@@ -174,6 +180,11 @@ export function ExplorerPane({
 	const [loadError, setLoadError] = useState<string | null>(null)
 	const [dropTarget, setDropTarget] = useState<string | null>(null)
 	const [propsEntry, setPropsEntry] = useState<FileEntry | null>(null)
+	const [conflictPrompt, setConflictPrompt] =
+		useState<ConflictPromptInfo | null>(null)
+	const conflictResolveRef = useRef<
+		((decision: ConflictDecision | null) => void) | null
+	>(null)
 	const [folderSizes, setFolderSizes] = useState<Record<string, number | null>>(
 		{},
 	)
@@ -181,6 +192,13 @@ export function ExplorerPane({
 	const loadGenRef = useRef(0)
 	const fileListRef = useRef<FileListHandle>(null)
 	const [lastWatchUpdate, setLastWatchUpdate] = useState<number | null>(null)
+
+	const askConflict = useCallback((info: ConflictPromptInfo) => {
+		return new Promise<ConflictDecision | null>(resolve => {
+			conflictResolveRef.current = resolve
+			setConflictPrompt(info)
+		})
+	}, [])
 	const atHome = isHomePath(path)
 	const atRecycle = isRecyclePath(path)
 	const atVirtual = isVirtualPath(path)
@@ -645,19 +663,33 @@ export function ExplorerPane({
 			sources = [...clipboard.paths]
 			mode = clipboard.mode
 		}
+		const conflicts = await resolveTransferConflicts(sources, path, askConflict)
+		if (conflicts === null) return
+		const toTransfer = sources.filter(s => conflicts[s] !== 'skip')
+		if (toTransfer.length === 0) return
 		const jobId = newTransferJobId()
 		try {
 			if (mode === 'copy') {
-				const created = await api.copyEntries(sources, path, jobId)
+				const created = await api.copyEntries(
+					toTransfer,
+					path,
+					jobId,
+					conflicts,
+				)
 				onPushUndo?.({
 					type: 'copy',
-					sources,
+					sources: toTransfer,
 					destDir: path,
 					created: created.map(e => e.path),
 				})
 			} else {
-				const results = await api.moveEntries(sources, path, jobId)
-				const pairs = pairTransfer(sources, results)
+				const results = await api.moveEntries(
+					toTransfer,
+					path,
+					jobId,
+					conflicts,
+				)
+				const pairs = pairTransfer(toTransfer, results)
 				onRemapTagPaths?.(pairs)
 				onPushUndo?.({
 					type: 'move',
@@ -780,19 +812,37 @@ export function ExplorerPane({
 			return srcNorm !== destNorm && !destNorm.startsWith(srcNorm + '\\')
 		})
 		if (filtered.length === 0) return
+		const conflicts = await resolveTransferConflicts(
+			filtered,
+			destDir,
+			askConflict,
+		)
+		if (conflicts === null) return
+		const toTransfer = filtered.filter(s => conflicts[s] !== 'skip')
+		if (toTransfer.length === 0) return
 		const jobId = newTransferJobId()
 		try {
 			if (copy) {
-				const created = await api.copyEntries(filtered, destDir, jobId)
+				const created = await api.copyEntries(
+					toTransfer,
+					destDir,
+					jobId,
+					conflicts,
+				)
 				onPushUndo?.({
 					type: 'copy',
-					sources: filtered,
+					sources: toTransfer,
 					destDir,
 					created: created.map(e => e.path),
 				})
 			} else {
-				const results = await api.moveEntries(filtered, destDir, jobId)
-				const pairs = pairTransfer(filtered, results)
+				const results = await api.moveEntries(
+					toTransfer,
+					destDir,
+					jobId,
+					conflicts,
+				)
+				const pairs = pairTransfer(toTransfer, results)
 				onRemapTagPaths?.(pairs)
 				onPushUndo?.({
 					type: 'move',
@@ -1466,6 +1516,18 @@ export function ExplorerPane({
 					exe={toolPaths.fileLocksmith || undefined}
 					onClose={() => setLocksmithPaths(null)}
 					onToast={onToast}
+				/>
+			)}
+			{conflictPrompt && (
+				<TransferConflictModal
+					locale={locale}
+					info={conflictPrompt}
+					onDecide={decision => {
+						const resolve = conflictResolveRef.current
+						conflictResolveRef.current = null
+						setConflictPrompt(null)
+						resolve?.(decision)
+					}}
 				/>
 			)}
 		</div>

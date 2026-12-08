@@ -213,6 +213,28 @@ pub async fn delete_recycle_item(id: String) -> Result<(), String> {
 	}
 }
 
+/// Permanently empty the Recycle Bin (Windows only). Not undoable.
+#[tauri::command]
+pub async fn empty_recycle_bin() -> Result<(), String> {
+	#[cfg(not(windows))]
+	{
+		Err("Emptying the Recycle Bin is only available on Windows".into())
+	}
+	#[cfg(windows)]
+	{
+		tauri::async_runtime::spawn_blocking(|| {
+			let script = r#"
+$ErrorActionPreference = 'Stop'
+Clear-RecycleBin -Force -ErrorAction SilentlyContinue
+"#;
+			run_ps(script)?;
+			Ok(())
+		})
+		.await
+		.map_err(|e| e.to_string())?
+	}
+}
+
 fn normalize_path_key(path: &str) -> String {
 	path.trim()
 		.trim_end_matches(['\\', '/'])

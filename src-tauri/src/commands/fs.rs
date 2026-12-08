@@ -3,7 +3,8 @@ use fs_extra::dir::{
 	copy_with_progress as copy_dir_with_progress, CopyOptions as DirCopyOptions,
 	TransitProcessResult,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,16 @@ use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
 use super::transfer::{emit_progress, TransferProgress, TransferState};
+
+/// Per-source copy/move collision choice. Missing entries default to KeepBoth
+/// (auto-rename with `name (1)`), matching prior behavior for undo/redo.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictAction {
+	Replace,
+	Skip,
+	KeepBoth,
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -340,6 +351,51 @@ fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
 	}
 }
 
+/// Resolve the destination path for one transfer according to the conflict action.
+/// Returns `None` when the source should be skipped.
+fn resolve_transfer_target(
+	dest: &Path,
+	name: &str,
+	src_path: &Path,
+	action: ConflictAction,
+	is_move: bool,
+) -> Result<Option<PathBuf>, String> {
+	let candidate = dest.join(name);
+	let source = if is_move { Some(src_path) } else { None };
+	if candidate.exists() {
+		if let Some(src) = source {
+			if paths_same(src, &candidate) {
+				return Ok(Some(candidate));
+			}
+		}
+	}
+	match action {
+		ConflictAction::Skip => Ok(None),
+		ConflictAction::KeepBoth => Ok(Some(unique_dest(dest, name, source))),
+		ConflictAction::Replace => {
+			if candidate.exists() {
+				if let Some(src) = source {
+					if paths_same(src, &candidate) {
+						return Ok(Some(candidate));
+					}
+				}
+				remove_path_recursive(&candidate)?;
+			}
+			Ok(Some(candidate))
+		}
+	}
+}
+
+fn conflict_action_for(
+	conflicts: &Option<HashMap<String, ConflictAction>>,
+	src: &str,
+) -> ConflictAction {
+	conflicts
+		.as_ref()
+		.and_then(|m| m.get(src).copied())
+		.unwrap_or(ConflictAction::KeepBoth)
+}
+
 fn transfer_job_id(job_id: Option<String>) -> String {
 	job_id
 		.filter(|s| !s.is_empty())
@@ -514,6 +570,7 @@ fn copy_entries_sync(
 	dest_dir: String,
 	job_id: String,
 	cancelled: Arc<AtomicBool>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 ) -> Result<Vec<FileEntry>, String> {
 	let dest = PathBuf::from(&dest_dir);
 	if !dest.is_dir() {
@@ -532,7 +589,12 @@ fn copy_entries_sync(
 				.ok_or_else(|| format!("Invalid source: {src}"))?
 				.to_string_lossy()
 				.into_owned();
-			let target = unique_dest(&dest, &name, None);
+			let action = conflict_action_for(&conflicts, &src);
+			let Some(target) =
+				resolve_transfer_target(&dest, &name, &src_path, action, false)?
+			else {
+				continue;
+			};
 			let index = (i as u64) + 1;
 			copy_path_with_progress(
 				app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
@@ -589,13 +651,16 @@ pub async fn copy_entries(
 	sources: Vec<String>,
 	dest_dir: String,
 	job_id: Option<String>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 	state: State<'_, TransferState>,
 ) -> Result<Vec<FileEntry>, String> {
 	let job_id = transfer_job_id(job_id);
 	let cancelled = state.register(&job_id);
 	let transfer = state.inner().clone();
 	tauri::async_runtime::spawn_blocking(move || {
-		copy_entries_sync(&app, &transfer, sources, dest_dir, job_id, cancelled)
+		copy_entries_sync(
+			&app, &transfer, sources, dest_dir, job_id, cancelled, conflicts,
+		)
 	})
 	.await
 	.map_err(|e| e.to_string())?
@@ -608,6 +673,7 @@ fn move_entries_sync(
 	dest_dir: String,
 	job_id: String,
 	cancelled: Arc<AtomicBool>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 ) -> Result<Vec<FileEntry>, String> {
 	let dest = PathBuf::from(&dest_dir);
 	if !dest.is_dir() {
@@ -626,7 +692,12 @@ fn move_entries_sync(
 				.ok_or_else(|| format!("Invalid source: {src}"))?
 				.to_string_lossy()
 				.into_owned();
-			let target = unique_dest(&dest, &name, Some(&src_path));
+			let action = conflict_action_for(&conflicts, &src);
+			let Some(target) =
+				resolve_transfer_target(&dest, &name, &src_path, action, true)?
+			else {
+				continue;
+			};
 			let index = (i as u64) + 1;
 
 			emit_progress(
@@ -730,13 +801,16 @@ pub async fn move_entries(
 	sources: Vec<String>,
 	dest_dir: String,
 	job_id: Option<String>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 	state: State<'_, TransferState>,
 ) -> Result<Vec<FileEntry>, String> {
 	let job_id = transfer_job_id(job_id);
 	let cancelled = state.register(&job_id);
 	let transfer = state.inner().clone();
 	tauri::async_runtime::spawn_blocking(move || {
-		move_entries_sync(&app, &transfer, sources, dest_dir, job_id, cancelled)
+		move_entries_sync(
+			&app, &transfer, sources, dest_dir, job_id, cancelled, conflicts,
+		)
 	})
 	.await
 	.map_err(|e| e.to_string())?

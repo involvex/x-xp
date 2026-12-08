@@ -297,9 +297,7 @@ export default function App() {
 			if (action.type === 'rename') {
 				applyTagRemap([{from: action.to, to: action.from}])
 			} else if (action.type === 'move') {
-				applyTagRemap(
-					action.pairs.map(p => ({from: p.to, to: p.from})),
-				)
+				applyTagRemap(action.pairs.map(p => ({from: p.to, to: p.from})))
 			}
 			redoRef.current = pushUndo(redoRef.current, action)
 			showToast(t(key, locale))
@@ -584,9 +582,7 @@ export default function App() {
 									: [session.rightPath]
 							const resolvedHistory = await Promise.all(
 								sessionHistory.map(async hp =>
-									isVirtualPath(hp)
-										? hp
-										: resolveOpenPath(hp).catch(() => hp),
+									isVirtualPath(hp) ? hp : resolveOpenPath(hp).catch(() => hp),
 								),
 							)
 							const historyIndex = Math.min(
@@ -604,8 +600,7 @@ export default function App() {
 										))
 							setRightNav({
 								path,
-								history:
-									resolvedHistory.length > 0 ? resolvedHistory : [path],
+								history: resolvedHistory.length > 0 ? resolvedHistory : [path],
 								historyIndex,
 							})
 						}

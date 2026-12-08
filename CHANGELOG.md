@@ -5,6 +5,8 @@
 ### Added
 
 - **This PC volume info** — drive tiles show volume label plus free/total space
+- **Empty Recycle Bin** — toolbar action permanently clears all items (with confirm)
+- **Copy/move conflict prompt** — Replace, Skip, or Keep both when the destination name exists (optional apply to remaining)
 
 ### Fixed
 
