@@ -321,6 +321,18 @@ fn paths_same(a: &Path, b: &Path) -> bool {
 	na == nb
 }
 
+/// True when paths are the same string or resolve to the same filesystem entry
+/// (junctions / symlinks / alternate spellings).
+fn paths_same_identity(a: &Path, b: &Path) -> bool {
+	if paths_same(a, b) {
+		return true;
+	}
+	match (fs::canonicalize(a), fs::canonicalize(b)) {
+		(Ok(ca), Ok(cb)) => paths_same(&ca, &cb),
+		_ => false,
+	}
+}
+
 /// Pick a free destination name. When `source` is set (move), a collision that
 /// *is* the source itself is a same-folder no-op — return that path unchanged.
 fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
@@ -353,29 +365,59 @@ fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
 
 /// Resolve the destination path for one transfer according to the conflict action.
 /// Returns `None` when the source should be skipped.
+/// For Replace, an existing destination is renamed aside into `backup` until the
+/// transfer succeeds; callers must call `finish_replace_backup`.
 fn resolve_transfer_target(
 	dest: &Path,
 	name: &str,
 	src_path: &Path,
 	action: ConflictAction,
 	is_move: bool,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
 	let candidate = dest.join(name);
-	let same_as_source = paths_same(src_path, &candidate);
+	let same_as_source = paths_same_identity(src_path, &candidate);
 	let source = if is_move { Some(src_path) } else { None };
 	match action {
 		ConflictAction::Skip => Ok(None),
-		ConflictAction::KeepBoth => Ok(Some(unique_dest(dest, name, source))),
+		ConflictAction::KeepBoth => Ok(Some((unique_dest(dest, name, source), None))),
 		ConflictAction::Replace => {
-			// Never delete the source itself (copy into same path, or same-folder move).
+			// Never destroy the source itself (copy into same path, or same-folder move).
 			if same_as_source {
-				return Ok(Some(candidate));
+				return Ok(Some((candidate, None)));
 			}
 			if candidate.exists() {
-				remove_path_recursive(&candidate)?;
+				let backup_name = format!(".~x-xp-replace-{}-{}", uuid_lite(), name);
+				let backup = unique_dest(dest, &backup_name, None);
+				fs::rename(&candidate, &backup).map_err(|e| {
+					format!("Could not stage replace for {}: {e}", candidate.display())
+				})?;
+				return Ok(Some((candidate, Some(backup))));
 			}
-			Ok(Some(candidate))
+			Ok(Some((candidate, None)))
 		}
+	}
+}
+
+fn finish_replace_backup(
+	backup: Option<PathBuf>,
+	success: bool,
+	target: &Path,
+) -> Result<(), String> {
+	let Some(backup) = backup else {
+		return Ok(());
+	};
+	if success {
+		remove_path_recursive(&backup)
+	} else {
+		if target.exists() && !paths_same_identity(target, &backup) {
+			let _ = remove_path_recursive(target);
+		}
+		fs::rename(&backup, target).map_err(|e| {
+			format!(
+				"Transfer failed and could not restore {}: {e}",
+				target.display()
+			)
+		})
 	}
 }
 
@@ -583,20 +625,25 @@ fn copy_entries_sync(
 				.to_string_lossy()
 				.into_owned();
 			let action = conflict_action_for(&conflicts, &src);
-			let Some(target) =
+			let Some((target, backup)) =
 				resolve_transfer_target(&dest, &name, &src_path, action, false)?
 			else {
 				continue;
 			};
 			let index = (i as u64) + 1;
 			// Same-path copy (e.g. Replace onto self) — do not truncate the source.
-			if paths_same(&src_path, &target) {
-				results.push(entry_from_path(&src_path)?);
+			if paths_same_identity(&src_path, &target) {
+				finish_replace_backup(backup, true, &target)?;
 				continue;
 			}
-			copy_path_with_progress(
+			let copied = copy_path_with_progress(
 				app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
-			)?;
+			);
+			if let Err(e) = copied {
+				let _ = finish_replace_backup(backup, false, &target);
+				return Err(e);
+			}
+			finish_replace_backup(backup, true, &target)?;
 			results.push(entry_from_path(&target)?);
 		}
 		emit_progress(
@@ -691,7 +738,7 @@ fn move_entries_sync(
 				.to_string_lossy()
 				.into_owned();
 			let action = conflict_action_for(&conflicts, &src);
-			let Some(target) =
+			let Some((target, backup)) =
 				resolve_transfer_target(&dest, &name, &src_path, action, true)?
 			else {
 				continue;
@@ -715,38 +762,48 @@ fn move_entries_sync(
 			);
 
 			// Same-folder move: uniquify returned the source path — nothing to do.
-			if paths_same(&src_path, &target) {
+			if paths_same_identity(&src_path, &target) {
+				finish_replace_backup(backup, true, &target)?;
 				results.push(entry_from_path(&src_path)?);
 				continue;
 			}
 
-			let renamed = fs::rename(&src_path, &target).is_ok();
-			if !renamed {
-				copy_path_with_progress(
-					app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
-				)?;
-				if src_path.is_dir() {
-					fs::remove_dir_all(&src_path).map_err(|e| e.to_string())?;
+			let moved = (|| -> Result<(), String> {
+				let renamed = fs::rename(&src_path, &target).is_ok();
+				if !renamed {
+					copy_path_with_progress(
+						app, state, &job_id, mode, &src_path, &target, &name, index, total,
+						&cancelled,
+					)?;
+					if src_path.is_dir() {
+						fs::remove_dir_all(&src_path).map_err(|e| e.to_string())?;
+					} else {
+						fs::remove_file(&src_path).map_err(|e| e.to_string())?;
+					}
 				} else {
-					fs::remove_file(&src_path).map_err(|e| e.to_string())?;
+					emit_progress(
+						app,
+						state,
+						TransferProgress {
+							job_id: job_id.clone(),
+							mode: mode.into(),
+							index,
+							total,
+							name: name.clone(),
+							bytes_done: 1,
+							bytes_total: 1,
+							phase: "running".into(),
+							message: None,
+						},
+					);
 				}
-			} else {
-				emit_progress(
-					app,
-					state,
-					TransferProgress {
-						job_id: job_id.clone(),
-						mode: mode.into(),
-						index,
-						total,
-						name: name.clone(),
-						bytes_done: 1,
-						bytes_total: 1,
-						phase: "running".into(),
-						message: None,
-					},
-				);
+				Ok(())
+			})();
+			if let Err(e) = moved {
+				let _ = finish_replace_backup(backup, false, &target);
+				return Err(e);
 			}
+			finish_replace_backup(backup, true, &target)?;
 			results.push(entry_from_path(&target)?);
 		}
 		emit_progress(

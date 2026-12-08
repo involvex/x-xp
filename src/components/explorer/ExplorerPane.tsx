@@ -195,6 +195,11 @@ export function ExplorerPane({
 
 	const askConflict = useCallback((info: ConflictPromptInfo) => {
 		return new Promise<ConflictDecision | null>(resolve => {
+			// Another transfer is already prompting — do not orphan its resolver.
+			if (conflictResolveRef.current) {
+				resolve(null)
+				return
+			}
 			conflictResolveRef.current = resolve
 			setConflictPrompt(info)
 		})
@@ -663,26 +668,60 @@ export function ExplorerPane({
 			sources = [...clipboard.paths]
 			mode = clipboard.mode
 		}
-		const conflicts = await resolveTransferConflicts(sources, path, askConflict)
+		const isMove = mode === 'cut'
+		const conflicts = await resolveTransferConflicts(
+			sources,
+			path,
+			askConflict,
+			isMove,
+		)
 		if (conflicts === null) return
 		const toTransfer = sources.filter(s => conflicts[s] !== 'skip')
+		const skipped = sources.filter(s => conflicts[s] === 'skip')
 		if (toTransfer.length === 0) return
+		const replacedDests = toTransfer
+			.filter(s => conflicts[s] === 'replace')
+			.map(s => pathJoin(path, pathBasename(s)))
 		const jobId = newTransferJobId()
 		try {
 			if (mode === 'copy') {
+				if (replacedDests.length > 0) {
+					onRemapTagPaths?.(replacedDests.map(p => ({from: p, to: ''})))
+				}
 				const created = await api.copyEntries(
 					toTransfer,
 					path,
 					jobId,
 					conflicts,
 				)
-				onPushUndo?.({
-					type: 'copy',
-					sources: toTransfer,
-					destDir: path,
-					created: created.map(e => e.path),
-				})
+				// Replace is not undoable (old contents are gone). Only track new copies.
+				const undoCreated = created
+					.map(e => e.path)
+					.filter(p => {
+						const src = toTransfer.find(
+							s =>
+								pathBasename(s).toLowerCase() === pathBasename(p).toLowerCase(),
+						)
+						return src ? conflicts[src] !== 'replace' : true
+					})
+					.filter(
+						p =>
+							!toTransfer.some(
+								s => s.replace(/[\\/]+$/, '').toLowerCase() === p.toLowerCase(),
+							),
+					)
+				if (undoCreated.length > 0) {
+					onPushUndo?.({
+						type: 'copy',
+						sources: toTransfer,
+						destDir: path,
+						created: undoCreated,
+					})
+				}
 			} else {
+				if (replacedDests.length > 0) {
+					onRemapTagPaths?.(replacedDests.map(p => ({from: p, to: ''})))
+				}
 				const results = await api.moveEntries(
 					toTransfer,
 					path,
@@ -695,9 +734,14 @@ export function ExplorerPane({
 					type: 'move',
 					pairs,
 				})
-				onClipboard(null)
-				if (fromOs) {
-					void api.clipboardClear().catch(() => undefined)
+				if (skipped.length > 0) {
+					onClipboard({mode: 'cut', paths: skipped})
+					void api.clipboardSetFiles(skipped, 'cut').catch(() => undefined)
+				} else {
+					onClipboard(null)
+					if (fromOs) {
+						void api.clipboardClear().catch(() => undefined)
+					}
 				}
 			}
 			await load(path)
@@ -816,12 +860,19 @@ export function ExplorerPane({
 			filtered,
 			destDir,
 			askConflict,
+			!copy,
 		)
 		if (conflicts === null) return
 		const toTransfer = filtered.filter(s => conflicts[s] !== 'skip')
 		if (toTransfer.length === 0) return
+		const replacedDests = toTransfer
+			.filter(s => conflicts[s] === 'replace')
+			.map(s => pathJoin(destDir, pathBasename(s)))
 		const jobId = newTransferJobId()
 		try {
+			if (replacedDests.length > 0) {
+				onRemapTagPaths?.(replacedDests.map(p => ({from: p, to: ''})))
+			}
 			if (copy) {
 				const created = await api.copyEntries(
 					toTransfer,
@@ -829,12 +880,29 @@ export function ExplorerPane({
 					jobId,
 					conflicts,
 				)
-				onPushUndo?.({
-					type: 'copy',
-					sources: toTransfer,
-					destDir,
-					created: created.map(e => e.path),
-				})
+				const undoCreated = created
+					.map(e => e.path)
+					.filter(p => {
+						const src = toTransfer.find(
+							s =>
+								pathBasename(s).toLowerCase() === pathBasename(p).toLowerCase(),
+						)
+						return src ? conflicts[src] !== 'replace' : true
+					})
+					.filter(
+						p =>
+							!toTransfer.some(
+								s => s.replace(/[\\/]+$/, '').toLowerCase() === p.toLowerCase(),
+							),
+					)
+				if (undoCreated.length > 0) {
+					onPushUndo?.({
+						type: 'copy',
+						sources: toTransfer,
+						destDir,
+						created: undoCreated,
+					})
+				}
 			} else {
 				const results = await api.moveEntries(
 					toTransfer,

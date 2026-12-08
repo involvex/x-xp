@@ -223,9 +223,21 @@ pub async fn empty_recycle_bin() -> Result<(), String> {
 	#[cfg(windows)]
 	{
 		tauri::async_runtime::spawn_blocking(|| {
+			// Clear-RecycleBin errors when already empty; treat that as success.
+			// Any other failure is reported. Then verify no items remain.
 			let script = r#"
 $ErrorActionPreference = 'Stop'
-Clear-RecycleBin -Force -ErrorAction SilentlyContinue
+try {
+  Clear-RecycleBin -Force -ErrorAction Stop
+} catch {
+  $msg = [string]$_.Exception.Message
+  if ($msg -notmatch '(?i)empty|no items|is empty') { throw }
+}
+$shell = New-Object -ComObject Shell.Application
+$folder = $shell.NameSpace(0x0a)
+if (-not $folder) { throw 'Could not open Recycle Bin' }
+$count = @($folder.Items()).Count
+if ($count -gt 0) { throw "Recycle Bin still has $count item(s) after empty" }
 "#;
 			run_ps(script)?;
 			Ok(())
