@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 use tauri::{AppHandle, Emitter, State};
@@ -333,16 +333,18 @@ fn paths_same_identity(a: &Path, b: &Path) -> bool {
 	}
 }
 
+const UNIQUE_DEST_MAX_ATTEMPTS: u32 = 10_000;
+
 /// Pick a free destination name. When `source` is set (move), a collision that
 /// *is* the source itself is a same-folder no-op — return that path unchanged.
-fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
+fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> Result<PathBuf, String> {
 	let mut candidate = dest_dir.join(name);
 	if !candidate.exists() {
-		return candidate;
+		return Ok(candidate);
 	}
 	if let Some(src) = source {
-		if paths_same(src, &candidate) {
-			return candidate;
+		if paths_same_identity(src, &candidate) {
+			return Ok(candidate);
 		}
 	}
 	let stem = Path::new(name)
@@ -353,14 +355,15 @@ fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
 		.extension()
 		.map(|e| format!(".{}", e.to_string_lossy()))
 		.unwrap_or_default();
-	let mut i = 1;
-	loop {
+	for i in 1..=UNIQUE_DEST_MAX_ATTEMPTS {
 		candidate = dest_dir.join(format!("{stem} ({i}){ext}"));
 		if !candidate.exists() {
-			return candidate;
+			return Ok(candidate);
 		}
-		i += 1;
 	}
+	Err(format!(
+		"Could not find a free name for {name} after {UNIQUE_DEST_MAX_ATTEMPTS} attempts"
+	))
 }
 
 /// Resolve the destination path for one transfer according to the conflict action.
@@ -379,7 +382,7 @@ fn resolve_transfer_target(
 	let source = if is_move { Some(src_path) } else { None };
 	match action {
 		ConflictAction::Skip => Ok(None),
-		ConflictAction::KeepBoth => Ok(Some((unique_dest(dest, name, source), None))),
+		ConflictAction::KeepBoth => Ok(Some((unique_dest(dest, name, source)?, None))),
 		ConflictAction::Replace => {
 			// Never destroy the source itself (copy into same path, or same-folder move).
 			if same_as_source {
@@ -387,7 +390,7 @@ fn resolve_transfer_target(
 			}
 			if candidate.exists() {
 				let backup_name = format!(".~x-xp-replace-{}-{}", uuid_lite(), name);
-				let backup = unique_dest(dest, &backup_name, None);
+				let backup = unique_dest(dest, &backup_name, None)?;
 				fs::rename(&candidate, &backup).map_err(|e| {
 					format!("Could not stage replace for {}: {e}", candidate.display())
 				})?;
@@ -439,11 +442,13 @@ fn transfer_job_id(job_id: Option<String>) -> String {
 
 fn uuid_lite() -> String {
 	use std::time::{SystemTime, UNIX_EPOCH};
+	static SEQ: AtomicU64 = AtomicU64::new(0);
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.map(|d| d.as_nanos())
 		.unwrap_or(0);
-	format!("{nanos:x}")
+	let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+	format!("{nanos:x}-{seq:x}")
 }
 
 fn check_cancelled(flag: &AtomicBool) -> Result<(), String> {
