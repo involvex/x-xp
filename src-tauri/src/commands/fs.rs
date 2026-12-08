@@ -361,24 +361,17 @@ fn resolve_transfer_target(
 	is_move: bool,
 ) -> Result<Option<PathBuf>, String> {
 	let candidate = dest.join(name);
+	let same_as_source = paths_same(src_path, &candidate);
 	let source = if is_move { Some(src_path) } else { None };
-	if candidate.exists() {
-		if let Some(src) = source {
-			if paths_same(src, &candidate) {
-				return Ok(Some(candidate));
-			}
-		}
-	}
 	match action {
 		ConflictAction::Skip => Ok(None),
 		ConflictAction::KeepBoth => Ok(Some(unique_dest(dest, name, source))),
 		ConflictAction::Replace => {
+			// Never delete the source itself (copy into same path, or same-folder move).
+			if same_as_source {
+				return Ok(Some(candidate));
+			}
 			if candidate.exists() {
-				if let Some(src) = source {
-					if paths_same(src, &candidate) {
-						return Ok(Some(candidate));
-					}
-				}
 				remove_path_recursive(&candidate)?;
 			}
 			Ok(Some(candidate))
@@ -596,6 +589,11 @@ fn copy_entries_sync(
 				continue;
 			};
 			let index = (i as u64) + 1;
+			// Same-path copy (e.g. Replace onto self) — do not truncate the source.
+			if paths_same(&src_path, &target) {
+				results.push(entry_from_path(&src_path)?);
+				continue;
+			}
 			copy_path_with_progress(
 				app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
 			)?;
