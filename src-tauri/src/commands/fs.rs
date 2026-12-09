@@ -3,18 +3,29 @@ use fs_extra::dir::{
 	copy_with_progress as copy_dir_with_progress, CopyOptions as DirCopyOptions,
 	TransitProcessResult,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
 use super::transfer::{emit_progress, TransferProgress, TransferState};
+
+/// Per-source copy/move collision choice. Missing entries default to KeepBoth
+/// (auto-rename with `name (1)`), matching prior behavior for undo/redo.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictAction {
+	Replace,
+	Skip,
+	KeepBoth,
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -310,16 +321,30 @@ fn paths_same(a: &Path, b: &Path) -> bool {
 	na == nb
 }
 
+/// True when paths are the same string or resolve to the same filesystem entry
+/// (junctions / symlinks / alternate spellings).
+fn paths_same_identity(a: &Path, b: &Path) -> bool {
+	if paths_same(a, b) {
+		return true;
+	}
+	match (fs::canonicalize(a), fs::canonicalize(b)) {
+		(Ok(ca), Ok(cb)) => paths_same(&ca, &cb),
+		_ => false,
+	}
+}
+
+const UNIQUE_DEST_MAX_ATTEMPTS: u32 = 10_000;
+
 /// Pick a free destination name. When `source` is set (move), a collision that
 /// *is* the source itself is a same-folder no-op — return that path unchanged.
-fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
+fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> Result<PathBuf, String> {
 	let mut candidate = dest_dir.join(name);
 	if !candidate.exists() {
-		return candidate;
+		return Ok(candidate);
 	}
 	if let Some(src) = source {
-		if paths_same(src, &candidate) {
-			return candidate;
+		if paths_same_identity(src, &candidate) {
+			return Ok(candidate);
 		}
 	}
 	let stem = Path::new(name)
@@ -330,14 +355,83 @@ fn unique_dest(dest_dir: &Path, name: &str, source: Option<&Path>) -> PathBuf {
 		.extension()
 		.map(|e| format!(".{}", e.to_string_lossy()))
 		.unwrap_or_default();
-	let mut i = 1;
-	loop {
+	for i in 1..=UNIQUE_DEST_MAX_ATTEMPTS {
 		candidate = dest_dir.join(format!("{stem} ({i}){ext}"));
 		if !candidate.exists() {
-			return candidate;
+			return Ok(candidate);
 		}
-		i += 1;
 	}
+	Err(format!(
+		"Could not find a free name for {name} after {UNIQUE_DEST_MAX_ATTEMPTS} attempts"
+	))
+}
+
+/// Resolve the destination path for one transfer according to the conflict action.
+/// Returns `None` when the source should be skipped.
+/// For Replace, an existing destination is renamed aside into `backup` until the
+/// transfer succeeds; callers must call `finish_replace_backup`.
+fn resolve_transfer_target(
+	dest: &Path,
+	name: &str,
+	src_path: &Path,
+	action: ConflictAction,
+	is_move: bool,
+) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
+	let candidate = dest.join(name);
+	let same_as_source = paths_same_identity(src_path, &candidate);
+	let source = if is_move { Some(src_path) } else { None };
+	match action {
+		ConflictAction::Skip => Ok(None),
+		ConflictAction::KeepBoth => Ok(Some((unique_dest(dest, name, source)?, None))),
+		ConflictAction::Replace => {
+			// Never destroy the source itself (copy into same path, or same-folder move).
+			if same_as_source {
+				return Ok(Some((candidate, None)));
+			}
+			if candidate.exists() {
+				let backup_name = format!(".~x-xp-replace-{}-{}", uuid_lite(), name);
+				let backup = unique_dest(dest, &backup_name, None)?;
+				fs::rename(&candidate, &backup).map_err(|e| {
+					format!("Could not stage replace for {}: {e}", candidate.display())
+				})?;
+				return Ok(Some((candidate, Some(backup))));
+			}
+			Ok(Some((candidate, None)))
+		}
+	}
+}
+
+fn finish_replace_backup(
+	backup: Option<PathBuf>,
+	success: bool,
+	target: &Path,
+) -> Result<(), String> {
+	let Some(backup) = backup else {
+		return Ok(());
+	};
+	if success {
+		remove_path_recursive(&backup)
+	} else {
+		if target.exists() && !paths_same_identity(target, &backup) {
+			let _ = remove_path_recursive(target);
+		}
+		fs::rename(&backup, target).map_err(|e| {
+			format!(
+				"Transfer failed and could not restore {}: {e}",
+				target.display()
+			)
+		})
+	}
+}
+
+fn conflict_action_for(
+	conflicts: &Option<HashMap<String, ConflictAction>>,
+	src: &str,
+) -> ConflictAction {
+	conflicts
+		.as_ref()
+		.and_then(|m| m.get(src).copied())
+		.unwrap_or(ConflictAction::KeepBoth)
 }
 
 fn transfer_job_id(job_id: Option<String>) -> String {
@@ -348,11 +442,13 @@ fn transfer_job_id(job_id: Option<String>) -> String {
 
 fn uuid_lite() -> String {
 	use std::time::{SystemTime, UNIX_EPOCH};
+	static SEQ: AtomicU64 = AtomicU64::new(0);
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.map(|d| d.as_nanos())
 		.unwrap_or(0);
-	format!("{nanos:x}")
+	let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+	format!("{nanos:x}-{seq:x}")
 }
 
 fn check_cancelled(flag: &AtomicBool) -> Result<(), String> {
@@ -514,6 +610,7 @@ fn copy_entries_sync(
 	dest_dir: String,
 	job_id: String,
 	cancelled: Arc<AtomicBool>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 ) -> Result<Vec<FileEntry>, String> {
 	let dest = PathBuf::from(&dest_dir);
 	if !dest.is_dir() {
@@ -532,11 +629,26 @@ fn copy_entries_sync(
 				.ok_or_else(|| format!("Invalid source: {src}"))?
 				.to_string_lossy()
 				.into_owned();
-			let target = unique_dest(&dest, &name, None);
+			let action = conflict_action_for(&conflicts, &src);
+			let Some((target, backup)) =
+				resolve_transfer_target(&dest, &name, &src_path, action, false)?
+			else {
+				continue;
+			};
 			let index = (i as u64) + 1;
-			copy_path_with_progress(
+			// Same-path copy (e.g. Replace onto self) — do not truncate the source.
+			if paths_same_identity(&src_path, &target) {
+				finish_replace_backup(backup, true, &target)?;
+				continue;
+			}
+			let copied = copy_path_with_progress(
 				app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
-			)?;
+			);
+			if let Err(e) = copied {
+				let _ = finish_replace_backup(backup, false, &target);
+				return Err(e);
+			}
+			finish_replace_backup(backup, true, &target)?;
 			results.push(entry_from_path(&target)?);
 		}
 		emit_progress(
@@ -589,13 +701,16 @@ pub async fn copy_entries(
 	sources: Vec<String>,
 	dest_dir: String,
 	job_id: Option<String>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 	state: State<'_, TransferState>,
 ) -> Result<Vec<FileEntry>, String> {
 	let job_id = transfer_job_id(job_id);
 	let cancelled = state.register(&job_id);
 	let transfer = state.inner().clone();
 	tauri::async_runtime::spawn_blocking(move || {
-		copy_entries_sync(&app, &transfer, sources, dest_dir, job_id, cancelled)
+		copy_entries_sync(
+			&app, &transfer, sources, dest_dir, job_id, cancelled, conflicts,
+		)
 	})
 	.await
 	.map_err(|e| e.to_string())?
@@ -608,6 +723,7 @@ fn move_entries_sync(
 	dest_dir: String,
 	job_id: String,
 	cancelled: Arc<AtomicBool>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 ) -> Result<Vec<FileEntry>, String> {
 	let dest = PathBuf::from(&dest_dir);
 	if !dest.is_dir() {
@@ -626,7 +742,12 @@ fn move_entries_sync(
 				.ok_or_else(|| format!("Invalid source: {src}"))?
 				.to_string_lossy()
 				.into_owned();
-			let target = unique_dest(&dest, &name, Some(&src_path));
+			let action = conflict_action_for(&conflicts, &src);
+			let Some((target, backup)) =
+				resolve_transfer_target(&dest, &name, &src_path, action, true)?
+			else {
+				continue;
+			};
 			let index = (i as u64) + 1;
 
 			emit_progress(
@@ -646,38 +767,48 @@ fn move_entries_sync(
 			);
 
 			// Same-folder move: uniquify returned the source path — nothing to do.
-			if paths_same(&src_path, &target) {
+			if paths_same_identity(&src_path, &target) {
+				finish_replace_backup(backup, true, &target)?;
 				results.push(entry_from_path(&src_path)?);
 				continue;
 			}
 
-			let renamed = fs::rename(&src_path, &target).is_ok();
-			if !renamed {
-				copy_path_with_progress(
-					app, state, &job_id, mode, &src_path, &target, &name, index, total, &cancelled,
-				)?;
-				if src_path.is_dir() {
-					fs::remove_dir_all(&src_path).map_err(|e| e.to_string())?;
+			let moved = (|| -> Result<(), String> {
+				let renamed = fs::rename(&src_path, &target).is_ok();
+				if !renamed {
+					copy_path_with_progress(
+						app, state, &job_id, mode, &src_path, &target, &name, index, total,
+						&cancelled,
+					)?;
+					if src_path.is_dir() {
+						fs::remove_dir_all(&src_path).map_err(|e| e.to_string())?;
+					} else {
+						fs::remove_file(&src_path).map_err(|e| e.to_string())?;
+					}
 				} else {
-					fs::remove_file(&src_path).map_err(|e| e.to_string())?;
+					emit_progress(
+						app,
+						state,
+						TransferProgress {
+							job_id: job_id.clone(),
+							mode: mode.into(),
+							index,
+							total,
+							name: name.clone(),
+							bytes_done: 1,
+							bytes_total: 1,
+							phase: "running".into(),
+							message: None,
+						},
+					);
 				}
-			} else {
-				emit_progress(
-					app,
-					state,
-					TransferProgress {
-						job_id: job_id.clone(),
-						mode: mode.into(),
-						index,
-						total,
-						name: name.clone(),
-						bytes_done: 1,
-						bytes_total: 1,
-						phase: "running".into(),
-						message: None,
-					},
-				);
+				Ok(())
+			})();
+			if let Err(e) = moved {
+				let _ = finish_replace_backup(backup, false, &target);
+				return Err(e);
 			}
+			finish_replace_backup(backup, true, &target)?;
 			results.push(entry_from_path(&target)?);
 		}
 		emit_progress(
@@ -730,13 +861,16 @@ pub async fn move_entries(
 	sources: Vec<String>,
 	dest_dir: String,
 	job_id: Option<String>,
+	conflicts: Option<HashMap<String, ConflictAction>>,
 	state: State<'_, TransferState>,
 ) -> Result<Vec<FileEntry>, String> {
 	let job_id = transfer_job_id(job_id);
 	let cancelled = state.register(&job_id);
 	let transfer = state.inner().clone();
 	tauri::async_runtime::spawn_blocking(move || {
-		move_entries_sync(&app, &transfer, sources, dest_dir, job_id, cancelled)
+		move_entries_sync(
+			&app, &transfer, sources, dest_dir, job_id, cancelled, conflicts,
+		)
 	})
 	.await
 	.map_err(|e| e.to_string())?

@@ -119,11 +119,21 @@ const strings = {
 		restoreItem: 'Restore',
 		deletePermanent: 'Delete permanently',
 		confirmDeletePermanent: 'Permanently delete selected items?',
+		emptyRecycleBin: 'Empty Recycle Bin',
+		confirmEmptyRecycle:
+			'Permanently delete all items in the Recycle Bin? This cannot be undone.',
 		originalLocation: 'Original location',
 		dateDeleted: 'Date deleted',
 		extracted: 'Extracted',
 		compressed: 'Compressed',
 		emptyRecycle: 'Recycle Bin is empty',
+		conflictTitle: 'File already exists',
+		conflictMessage:
+			'"{name}" already exists in this folder. Replace permanently deletes the existing item (not undoable).',
+		conflictReplace: 'Replace',
+		conflictSkip: 'Skip',
+		conflictKeepBoth: 'Keep both',
+		conflictApplyRemaining: 'Do this for the remaining {count} items',
 		desktop: 'Desktop',
 		globalHotkey: 'Global summon hotkey',
 		globalHotkeyHint:
@@ -358,11 +368,21 @@ const strings = {
 		restoreItem: 'Wiederherstellen',
 		deletePermanent: 'Endgültig löschen',
 		confirmDeletePermanent: 'Ausgewählte Elemente endgültig löschen?',
+		emptyRecycleBin: 'Papierkorb leeren',
+		confirmEmptyRecycle:
+			'Alle Elemente im Papierkorb endgültig löschen? Dies kann nicht rückgängig gemacht werden.',
 		originalLocation: 'Ursprünglicher Speicherort',
 		dateDeleted: 'Löschdatum',
 		extracted: 'Extrahiert',
 		compressed: 'Komprimiert',
 		emptyRecycle: 'Papierkorb ist leer',
+		conflictTitle: 'Datei existiert bereits',
+		conflictMessage:
+			'„{name}“ existiert bereits in diesem Ordner. Ersetzen löscht das vorhandene Element endgültig (nicht rückgängig).',
+		conflictReplace: 'Ersetzen',
+		conflictSkip: 'Überspringen',
+		conflictKeepBoth: 'Beide behalten',
+		conflictApplyRemaining: 'Für die restlichen {count} Elemente ebenfalls',
 		desktop: 'Desktop',
 		globalHotkey: 'Globales Aufruf-Hotkey',
 		globalHotkeyHint:

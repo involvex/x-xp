@@ -18,7 +18,8 @@ use commands::path::{
 	parse_startup_path, parse_startup_path_with_cwd, resolve_path, set_startup_path, StartupState,
 };
 use commands::recycle::{
-	delete_recycle_item, list_recycle_bin, restore_by_original_paths, restore_recycle_item,
+	delete_recycle_item, empty_recycle_bin, list_recycle_bin, restore_by_original_paths,
+	restore_recycle_item,
 };
 use commands::registry::{
 	backup_folder_handlers, create_system_restore_point, get_registry_status,
@@ -85,6 +86,7 @@ pub fn run() {
 			restore_recycle_item,
 			restore_by_original_paths,
 			delete_recycle_item,
+			empty_recycle_bin,
 			read_text_preview,
 			format_modified,
 			get_home,

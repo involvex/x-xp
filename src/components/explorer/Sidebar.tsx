@@ -641,9 +641,7 @@ export function Sidebar({
 										onClick={() => onNavigate(d.path)}
 										onContextMenu={e => openCtx(e, d.path, 'drive')}
 										draggable
-										onDragStart={e =>
-											setNavDragData(e.dataTransfer, d.path)
-										}
+										onDragStart={e => setNavDragData(e.dataTransfer, d.path)}
 									>
 										{d.name}
 									</button>

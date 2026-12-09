@@ -19,6 +19,11 @@ import {listenSearchHits, type SearchTypeFilter} from '../../lib/search'
 import {sortEntries} from '../../lib/sort'
 import type {ToolPaths} from '../../lib/store'
 import {newTransferJobId} from '../../lib/transfer'
+import {
+	resolveTransferConflicts,
+	type ConflictDecision,
+	type ConflictPromptInfo,
+} from '../../lib/transferConflicts'
 import {pairTransfer, type UndoAction} from '../../lib/undo'
 import type {
 	Bookmark,
@@ -41,6 +46,7 @@ import {PropertiesModal} from './PropertiesModal'
 import {RecycleBinView} from './RecycleBinView'
 import {SearchResultsPanel} from './SearchResultsPanel'
 import {StatusBar} from './StatusBar'
+import {TransferConflictModal} from './TransferConflictModal'
 
 interface ExplorerPaneProps {
 	locale: Locale
@@ -174,6 +180,11 @@ export function ExplorerPane({
 	const [loadError, setLoadError] = useState<string | null>(null)
 	const [dropTarget, setDropTarget] = useState<string | null>(null)
 	const [propsEntry, setPropsEntry] = useState<FileEntry | null>(null)
+	const [conflictPrompt, setConflictPrompt] =
+		useState<ConflictPromptInfo | null>(null)
+	const conflictResolveRef = useRef<
+		((decision: ConflictDecision | null) => void) | null
+	>(null)
 	const [folderSizes, setFolderSizes] = useState<Record<string, number | null>>(
 		{},
 	)
@@ -181,6 +192,18 @@ export function ExplorerPane({
 	const loadGenRef = useRef(0)
 	const fileListRef = useRef<FileListHandle>(null)
 	const [lastWatchUpdate, setLastWatchUpdate] = useState<number | null>(null)
+
+	const askConflict = useCallback((info: ConflictPromptInfo) => {
+		return new Promise<ConflictDecision | null>(resolve => {
+			// Another transfer is already prompting — do not orphan its resolver.
+			if (conflictResolveRef.current) {
+				resolve(null)
+				return
+			}
+			conflictResolveRef.current = resolve
+			setConflictPrompt(info)
+		})
+	}, [])
 	const atHome = isHomePath(path)
 	const atRecycle = isRecyclePath(path)
 	const atVirtual = isVirtualPath(path)
@@ -645,27 +668,80 @@ export function ExplorerPane({
 			sources = [...clipboard.paths]
 			mode = clipboard.mode
 		}
+		const isMove = mode === 'cut'
+		const conflicts = await resolveTransferConflicts(
+			sources,
+			path,
+			askConflict,
+			isMove,
+		)
+		if (conflicts === null) return
+		const toTransfer = sources.filter(s => conflicts[s] !== 'skip')
+		const skipped = sources.filter(s => conflicts[s] === 'skip')
+		if (toTransfer.length === 0) return
+		const replacedDests = toTransfer
+			.filter(s => conflicts[s] === 'replace')
+			.map(s => pathJoin(path, pathBasename(s)))
 		const jobId = newTransferJobId()
 		try {
 			if (mode === 'copy') {
-				const created = await api.copyEntries(sources, path, jobId)
-				onPushUndo?.({
-					type: 'copy',
-					sources,
-					destDir: path,
-					created: created.map(e => e.path),
-				})
+				if (replacedDests.length > 0) {
+					onRemapTagPaths?.(replacedDests.map(p => ({from: p, to: ''})))
+				}
+				const created = await api.copyEntries(
+					toTransfer,
+					path,
+					jobId,
+					conflicts,
+				)
+				// Replace is not undoable (old contents are gone). Only track new copies.
+				const undoCreated = created
+					.map(e => e.path)
+					.filter(p => {
+						const src = toTransfer.find(
+							s =>
+								pathBasename(s).toLowerCase() === pathBasename(p).toLowerCase(),
+						)
+						return src ? conflicts[src] !== 'replace' : true
+					})
+					.filter(
+						p =>
+							!toTransfer.some(
+								s => s.replace(/[\\/]+$/, '').toLowerCase() === p.toLowerCase(),
+							),
+					)
+				if (undoCreated.length > 0) {
+					onPushUndo?.({
+						type: 'copy',
+						sources: toTransfer,
+						destDir: path,
+						created: undoCreated,
+					})
+				}
 			} else {
-				const results = await api.moveEntries(sources, path, jobId)
-				const pairs = pairTransfer(sources, results)
+				if (replacedDests.length > 0) {
+					onRemapTagPaths?.(replacedDests.map(p => ({from: p, to: ''})))
+				}
+				const results = await api.moveEntries(
+					toTransfer,
+					path,
+					jobId,
+					conflicts,
+				)
+				const pairs = pairTransfer(toTransfer, results)
 				onRemapTagPaths?.(pairs)
 				onPushUndo?.({
 					type: 'move',
 					pairs,
 				})
-				onClipboard(null)
-				if (fromOs) {
-					void api.clipboardClear().catch(() => undefined)
+				if (skipped.length > 0) {
+					onClipboard({mode: 'cut', paths: skipped})
+					void api.clipboardSetFiles(skipped, 'cut').catch(() => undefined)
+				} else {
+					onClipboard(null)
+					if (fromOs) {
+						void api.clipboardClear().catch(() => undefined)
+					}
 				}
 			}
 			await load(path)
@@ -780,19 +856,61 @@ export function ExplorerPane({
 			return srcNorm !== destNorm && !destNorm.startsWith(srcNorm + '\\')
 		})
 		if (filtered.length === 0) return
+		const conflicts = await resolveTransferConflicts(
+			filtered,
+			destDir,
+			askConflict,
+			!copy,
+		)
+		if (conflicts === null) return
+		const toTransfer = filtered.filter(s => conflicts[s] !== 'skip')
+		if (toTransfer.length === 0) return
+		const replacedDests = toTransfer
+			.filter(s => conflicts[s] === 'replace')
+			.map(s => pathJoin(destDir, pathBasename(s)))
 		const jobId = newTransferJobId()
 		try {
+			if (replacedDests.length > 0) {
+				onRemapTagPaths?.(replacedDests.map(p => ({from: p, to: ''})))
+			}
 			if (copy) {
-				const created = await api.copyEntries(filtered, destDir, jobId)
-				onPushUndo?.({
-					type: 'copy',
-					sources: filtered,
+				const created = await api.copyEntries(
+					toTransfer,
 					destDir,
-					created: created.map(e => e.path),
-				})
+					jobId,
+					conflicts,
+				)
+				const undoCreated = created
+					.map(e => e.path)
+					.filter(p => {
+						const src = toTransfer.find(
+							s =>
+								pathBasename(s).toLowerCase() === pathBasename(p).toLowerCase(),
+						)
+						return src ? conflicts[src] !== 'replace' : true
+					})
+					.filter(
+						p =>
+							!toTransfer.some(
+								s => s.replace(/[\\/]+$/, '').toLowerCase() === p.toLowerCase(),
+							),
+					)
+				if (undoCreated.length > 0) {
+					onPushUndo?.({
+						type: 'copy',
+						sources: toTransfer,
+						destDir,
+						created: undoCreated,
+					})
+				}
 			} else {
-				const results = await api.moveEntries(filtered, destDir, jobId)
-				const pairs = pairTransfer(filtered, results)
+				const results = await api.moveEntries(
+					toTransfer,
+					destDir,
+					jobId,
+					conflicts,
+				)
+				const pairs = pairTransfer(toTransfer, results)
 				onRemapTagPaths?.(pairs)
 				onPushUndo?.({
 					type: 'move',
@@ -1466,6 +1584,18 @@ export function ExplorerPane({
 					exe={toolPaths.fileLocksmith || undefined}
 					onClose={() => setLocksmithPaths(null)}
 					onToast={onToast}
+				/>
+			)}
+			{conflictPrompt && (
+				<TransferConflictModal
+					locale={locale}
+					info={conflictPrompt}
+					onDecide={decision => {
+						const resolve = conflictResolveRef.current
+						conflictResolveRef.current = null
+						setConflictPrompt(null)
+						resolve?.(decision)
+					}}
 				/>
 			)}
 		</div>

@@ -63,6 +63,17 @@ export function RecycleBinView({
 		}
 	}
 
+	const emptyAll = async () => {
+		if (items.length === 0) return
+		if (!window.confirm(t('confirmEmptyRecycle', locale))) return
+		try {
+			await api.emptyRecycleBin()
+			await load()
+		} catch (e) {
+			onToast(String(e))
+		}
+	}
+
 	const onClick = (item: RecycleItem, e: React.MouseEvent) => {
 		if (e.ctrlKey || e.metaKey) {
 			setSelected(prev => {
@@ -94,6 +105,14 @@ export function RecycleBinView({
 					onClick={() => void remove()}
 				>
 					{L('deletePermanent')}
+				</button>
+				<button
+					type="button"
+					className="rounded bg-[var(--xp-hover)] px-2.5 py-1.5 text-sm text-[var(--xp-danger)] hover:bg-[var(--xp-select)] disabled:opacity-40"
+					disabled={items.length === 0 || loading}
+					onClick={() => void emptyAll()}
+				>
+					{L('emptyRecycleBin')}
 				</button>
 				{loading && <span className="text-xs opacity-50">Loading…</span>}
 			</div>

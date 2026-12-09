@@ -213,6 +213,40 @@ pub async fn delete_recycle_item(id: String) -> Result<(), String> {
 	}
 }
 
+/// Permanently empty the Recycle Bin (Windows only). Not undoable.
+#[tauri::command]
+pub async fn empty_recycle_bin() -> Result<(), String> {
+	#[cfg(not(windows))]
+	{
+		Err("Emptying the Recycle Bin is only available on Windows".into())
+	}
+	#[cfg(windows)]
+	{
+		tauri::async_runtime::spawn_blocking(|| {
+			// Clear-RecycleBin errors when already empty; treat that as success.
+			// Any other failure is reported. Then verify no items remain.
+			let script = r#"
+$ErrorActionPreference = 'Stop'
+try {
+  Clear-RecycleBin -Force -ErrorAction Stop
+} catch {
+  $msg = [string]$_.Exception.Message
+  if ($msg -notmatch '(?i)empty|no items|is empty') { throw }
+}
+$shell = New-Object -ComObject Shell.Application
+$folder = $shell.NameSpace(0x0a)
+if (-not $folder) { throw 'Could not open Recycle Bin' }
+$count = @($folder.Items()).Count
+if ($count -gt 0) { throw "Recycle Bin still has $count item(s) after empty" }
+"#;
+			run_ps(script)?;
+			Ok(())
+		})
+		.await
+		.map_err(|e| e.to_string())?
+	}
+}
+
 fn normalize_path_key(path: &str) -> String {
 	path.trim()
 		.trim_end_matches(['\\', '/'])

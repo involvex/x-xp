@@ -6,8 +6,6 @@ _(empty — pick from Later)_
 
 ## Later
 
-- Recycle Bin empty-all
-- Copy/move overwrite vs skip vs rename (instead of silent `(1)`)
 - Shell icons / thumbnails
 - 7z/rar (beyond zip)
 - Git status column
@@ -26,3 +24,5 @@ _(empty — pick from Later)_
 - [x] This PC: volume label and free/total space
 - [x] Dual-pane back/forward that follows the focused pane
 - [x] Remap tags on rename/move
+- [x] Recycle Bin empty-all
+- [x] Copy/move overwrite vs skip vs rename (instead of silent `(1)`)

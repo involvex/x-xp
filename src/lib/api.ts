@@ -19,17 +19,29 @@ export const api = {
 	deleteEntries: (paths: string[]) => invoke<void>('delete_entries', {paths}),
 	deleteEntriesPermanent: (paths: string[]) =>
 		invoke<void>('delete_entries_permanent', {paths}),
-	copyEntries: (sources: string[], destDir: string, jobId?: string) =>
+	copyEntries: (
+		sources: string[],
+		destDir: string,
+		jobId?: string,
+		conflicts?: Record<string, 'replace' | 'skip' | 'keepBoth'>,
+	) =>
 		invoke<FileEntry[]>('copy_entries', {
 			sources,
 			destDir,
 			jobId: jobId ?? null,
+			conflicts: conflicts ?? null,
 		}),
-	moveEntries: (sources: string[], destDir: string, jobId?: string) =>
+	moveEntries: (
+		sources: string[],
+		destDir: string,
+		jobId?: string,
+		conflicts?: Record<string, 'replace' | 'skip' | 'keepBoth'>,
+	) =>
 		invoke<FileEntry[]>('move_entries', {
 			sources,
 			destDir,
 			jobId: jobId ?? null,
+			conflicts: conflicts ?? null,
 		}),
 	cancelTransfer: (jobId: string) => invoke<void>('cancel_transfer', {jobId}),
 	openPath: (path: string) => invoke<void>('open_path', {path}),
@@ -49,6 +61,7 @@ export const api = {
 	restoreByOriginalPaths: (paths: string[]) =>
 		invoke<number>('restore_by_original_paths', {paths}),
 	deleteRecycleItem: (id: string) => invoke<void>('delete_recycle_item', {id}),
+	emptyRecycleBin: () => invoke<void>('empty_recycle_bin'),
 	setCloseToTray: (enabled: boolean) =>
 		invoke<void>('set_close_to_tray', {enabled}),
 	setStartMinimized: (enabled: boolean) =>

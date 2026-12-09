@@ -7,6 +7,7 @@ function sepAfter(path: string): string {
 /**
  * Remap tag keys when paths rename/move. Updates the exact path and any
  * descendants (folder moves) using case-insensitive Windows path matching.
+ * Pass an empty `to` to clear tags for that path (and descendants).
  */
 export function remapTagPaths(
 	map: TagMap,
@@ -16,23 +17,25 @@ export function remapTagPaths(
 	let next: TagMap = map
 	let changed = false
 	for (const {from, to} of pairs) {
-		if (!from || !to || from === to) continue
+		if (!from || from === to) continue
 		const fromNorm = from.replace(/[\\/]+$/, '')
+		if (!fromNorm) continue
 		const toNorm = to.replace(/[\\/]+$/, '')
-		if (!fromNorm || fromNorm.toLowerCase() === toNorm.toLowerCase()) continue
+		const clear = !toNorm
+		if (!clear && fromNorm.toLowerCase() === toNorm.toLowerCase()) continue
 
 		const fromLower = fromNorm.toLowerCase()
 		const remapped: TagMap = {}
 		for (const [path, tags] of Object.entries(next)) {
 			const pathLower = path.toLowerCase()
 			if (pathLower === fromLower) {
-				remapped[toNorm] = tags
+				if (!clear) remapped[toNorm] = tags
 				changed = true
 				continue
 			}
 			const childPrefix = fromLower + sepAfter(path)
 			if (pathLower.startsWith(childPrefix)) {
-				remapped[toNorm + path.slice(fromNorm.length)] = tags
+				if (!clear) remapped[toNorm + path.slice(fromNorm.length)] = tags
 				changed = true
 				continue
 			}
